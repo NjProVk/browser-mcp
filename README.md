@@ -1,16 +1,16 @@
-# BrowserToolsServer на EasyBrowser
+# browser-mcp
 
-MCP-сервер управляет настоящим Chromium через локальную библиотеку из соседней папки `NewEngineBrowser`. Поддерживает 41 инструмент из `OldMCPBrowser/server.py` и `OldMCPBrowser/web_server.py`. Рабочие файлы сервера находятся в `NewMCPBrowser`.
+An MCP server that drives an installed Chrome, Chromium, or Edge over the DevTools protocol. It has 41 tools for pages, elements, forms, frames, screenshots, the network log, and downloads. Under it is easybrowser, the library in the `easybrowser` folder, with [its own documentation](easybrowser/README.md).
 
-## Подключение по stdio
+## Connect over stdio
 
-Требуются Python 3.11 или новее, `uv` и установленный Chrome, Chromium или Edge. Держите папки `NewMCPBrowser` и `NewEngineBrowser` рядом. Из корня проекта установите зависимости.
+You need Python 3.11 or later, `uv`, and an installed copy of Chrome, Chromium, or Edge. Install the dependencies from the repository folder.
 
 ```powershell
-uv sync --directory .\NewMCPBrowser --frozen
+uv sync
 ```
 
-Для клиента с JSON-конфигурацией MCP добавьте запись в `mcpServers`. Здесь указаны абсолютные пути для текущей машины. Если в клиенте уже есть запись старого сервера, можно сохранить её имя и заменить команду запуска.
+For an MCP client that uses JSON configuration, add an entry to `mcpServers`. Replace `C:/tools/browser-mcp` with the folder that holds the repository.
 
 ```json
 {
@@ -23,32 +23,33 @@ uv sync --directory .\NewMCPBrowser --frozen
 }
 ```
 
-Для проверки вызовите `browser_init(headless=true)`, затем `browser_navigate(url="https://example.org")` и `browser_get_interactive_elements()`. Селекторы из ответа можно сразу передавать в `browser_click` и `browser_type`. Без явного `browser_init` первый инструмент работы со страницей открывает браузер с видимым окном.
+To check the connection, call `browser_init(headless=true)`, then `browser_navigate(url="https://example.org")` and `browser_get_interactive_elements()`. You can pass selectors from the response directly to `browser_click` and `browser_type`. If you skip the explicit `browser_init` call, the first page tool opens a visible browser window.
 
-## Подключение по HTTP
+## Connect over HTTP
 
-Из корня проекта запустите веб-версию.
-
-```powershell
-uv run --directory .\NewMCPBrowser --frozen python web_server.py
-```
-
-В клиенте выберите транспорт **Streamable HTTP** и адрес `http://127.0.0.1:8000/sse`. Порт задаётся аргументом `--port`. Каждый клиент получает свою сессию браузера и временный профиль. `browser_close` и штатное отключение MCP-клиента освобождают процессы браузера. При аварийном завершении Chromium следующий вызов открывает чистый профиль с прежними настройками.
-
-## Браузер и файлы
-
-- `browser_init` принимает прокси, тайм-аут в секундах, пути к распакованным расширениям через запятую, `load_mode` (`normal`, `eager`, `none`) и шаблоны блокировки URL в `load_filter`. Для прокси поддерживаются HTTP(S), включая авторизацию, и SOCKS5 без авторизации для Chromium.
-- Движок сам находит браузер. Чтобы выбрать конкретную сборку, задайте переменную окружения `EASYBROWSER_EXECUTABLE` с полным путём к её исполняемому файлу. Загрузка распакованных расширений проверена на установленном Chrome 156. Комплектный браузер 138 отклоняет такую загрузку.
-- Сетевой журнал основного документа включается до навигации через `browser_navigate(use_network=true)`. Для наблюдения за последующими действиями вызовите `browser_network_list`. Подробности и тело ответа доступны по `id` через `browser_network_get`.
-- Инструменты принимают CSS, XPath и сокращённые селекторы старого сервера, например `text=Войти`, `tag:input@name=email` и `@id=submit`. Для однозначного выбора синтаксиса используйте префикс `css:` или `xpath:`.
-- Для работы с iframe выберите путь из `browser_list_frames` с помощью `browser_switch_frame`. Пустой путь возвращает к основной странице. `get_page_screenshot(full_page=true)` снимает документ целиком на верхнем уровне. В выбранном iframe снимается его видимая область.
-- При открытии ручного `alert`, `confirm` или `prompt` текущий вызов может вернуть `status="dialog"`. Получите текст через `browser_dialog_status` и ответьте через `browser_handle_alert`. Автоматическая политика задаётся отдельно для каждой вкладки.
-- Инструменты возвращают абсолютные пути к файлам. Снимки помещаются в `screenshots`, загрузки — в общий каталог `downloads` внутри `NewMCPBrowser`. Переменная окружения `BROWSER_MCP_DATA_DIR` задаёт другой базовый каталог.
-
-## Проверка
+Start the web server from the repository folder.
 
 ```powershell
-uv run --directory .\NewMCPBrowser --frozen python -m pytest -q
+uv run python web_server.py
 ```
 
-Тесты сравнивают схемы инструментов с обоими исходными серверами и выполняют вызовы через MCP SDK на локальных страницах в headless Chromium. Они проверяют эффекты действий в DOM, содержимое скачанных файлов, сетевые ответы, разделение HTTP-сессий и освобождение процессов.
+In the client, choose **Streamable HTTP** and enter `http://127.0.0.1:8000/sse`. Set the port with `--port`. Each client gets its own browser session and temporary profile. Calling `browser_close` or disconnecting the MCP client normally shuts down the browser processes. If Chromium crashes, the next call opens a clean profile with the previous settings.
+
+## Browser and files
+
+- `browser_init` accepts a proxy, a timeout in seconds, comma-separated paths to unpacked extensions, `load_mode` (`normal`, `eager`, `none`), and URL blocking patterns in `load_filter`. Chromium supports HTTP(S) proxies with optional authentication and SOCKS5 proxies without authentication.
+- The engine locates the browser automatically. To select a specific build, set `EASYBROWSER_EXECUTABLE` to the full path to its executable. Loading unpacked extensions was tested with an installed copy of Chrome 156. The bundled browser, version 138, rejects unpacked extensions.
+- Enable network logging for the main document before navigation with `browser_navigate(use_network=true)`. To monitor subsequent actions, call `browser_network_list`. Use `id` with `browser_network_get` to retrieve request details and the response body.
+- The tools accept CSS, XPath, and shorthand selectors such as `text=Sign in`, `tag:input@name=email`, and `@id=submit`. Use the `css:` or `xpath:` prefix to select a syntax explicitly.
+- To work in an iframe, select a path from `browser_list_frames` using `browser_switch_frame`. An empty path returns to the main page. `get_page_screenshot(full_page=true)` captures the entire document at the top level and only the visible area when an iframe is selected.
+- If a `alert`, `confirm`, or `prompt` opens and requires a manual response, the current call may return `status="dialog"`. Read the dialog text with `browser_dialog_status` and respond with `browser_handle_alert`. Set the automatic handling policy separately for each tab.
+- The tools return absolute file paths. Screenshots go to `screenshots` and downloads go to the shared `downloads` directory in the repository folder. Use `BROWSER_MCP_DATA_DIR` to set a different base directory.
+
+## Verification
+
+```powershell
+uv run pytest tests -q
+uv run pytest tests_engine -q
+```
+
+`tests` starts the server and calls its tools through the MCP SDK against local pages in headless Chromium; `tests_engine` tests easybrowser itself. The two suites have files of the same name, so run them one at a time. They check changes to the DOM, the contents of downloaded files, network responses, HTTP session isolation, and browser process cleanup.

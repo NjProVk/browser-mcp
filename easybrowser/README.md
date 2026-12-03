@@ -1,53 +1,48 @@
 # EasyBrowser
 
-Лёгкая Python-библиотека для парсинга: нативный HTTP-клиент и полноценный Chromium,
-который запускается только для страниц с JavaScript. Синхронный и асинхронный API,
-CSS-селекторы, HTTP/SOCKS-прокси, изолированные сессии и параметр `privacy=True`.
+A lightweight Python library for scraping. It provides a native HTTP client and starts a full Chromium
+browser only for pages that need JavaScript. It offers synchronous and asynchronous APIs, CSS selectors,
+HTTP/SOCKS proxies, isolated sessions, and a `privacy=True` option.
 
-В 0.5.0 добавлены явное сохранение/восстановление состояния открытых origin,
-ожидания навигации/сетевого покоя по уже включённым CDP-событиям и HTTP-скачивание
-с записью сразу в файл. Новые функции работают по запросу, без новых зависимостей,
-подмен отпечатка и постоянно работающих наблюдателей.
-[Подробное руководство для ИИ и статус восьми предложений](docs/ai/README.md).
+Version 0.5.0 adds explicit save and restore for the state of open origins, navigation and network idle
+waits that use already enabled CDP events, and HTTP downloads that write directly to a file. These features
+run on demand and require no new dependencies, fingerprint overrides, or persistent listeners.
 
-В 0.4.2 обработчик Turnstile ждёт пассивно и позволяет проверке завершиться естественно.
-Внутренние чтения больше не создают пользовательскую активацию. Исправлено закрытие
-вручную закрытого браузера/вкладки и освобождение контекстов пула после внешнего закрытия.
+In 0.4.2, the Turnstile handler waits passively to let the challenge complete naturally. Internal reads
+no longer trigger user activation. This release fixes cleanup after a browser or tab is closed manually
+and releases pool contexts after an external closure.
 
-В 0.4.1 исправлены профиль iframe в отдельных процессах и их workers, включая вложенные
-фреймы. Истечение `turnstile_timeout` теперь возвращает живую страницу со статусом
-`timeout`. Промежуточный пустой документ при перезагрузке не считается успешной проверкой.
+Version 0.4.1 fixes fingerprint profiles for out-of-process iframes and their workers, including nested
+frames. When `turnstile_timeout` expires, the call now returns an open page with status `timeout`. An intermediate
+blank document during a reload does not count as a successful challenge.
 
-В 0.4.0 добавлены `auto_turnstile=True/False`, статус проверки и ограниченное ожидание
-checkbox Cloudflare, а также завершение собственного дерева процессов при сбое транспорта.
+Version 0.4.0 adds `auto_turnstile=True/False`, challenge status, a bounded wait for the Cloudflare checkbox, and cleanup of
+the browser's own process tree when the transport fails.
 
-В 0.3.0 профиль согласован с dedicated/module/nested/shared/service workers.
-На `deviceandbrowserinfo.com/are_you_a_bot` проверены обычный и расширенный режимы:
-`isBot=false`, `hasInconsistentWorkerValues=false`, остальные показанные флаги `false`.
-Отдельный прогон открыл указанную статью DataDome с HTTP 200 после ожидания заголовка статьи;
-это не устанавливает точную причину предыдущего промежуточного 403.
-Для Canvas/Audio/WebGL есть `privacy="extended"`; Math включается отдельно.
-[Подробности профилей, шрифтов, emoji и границы подмены](docs/PRIVACY.md).
+Version 0.3.0 makes the profile consistent across dedicated, module, nested, shared, and service workers.
+Standard and extended modes were tested on `deviceandbrowserinfo.com/are_you_a_bot`. The results were `isBot=false` and `hasInconsistentWorkerValues=false`, with the other displayed
+flags showing `false`. A separate run loaded the specified DataDome article with HTTP 200 after waiting
+for its title. The exact cause of the earlier intermediate 403 remains unknown.
+`privacy="extended"` covers Canvas, Audio, and WebGL. Math is enabled separately.
 
-HTTP-транспорт работает через `curl_cffi` — мост Python к нативному curl. HTML разбирается
-нативным Lexbor через `selectolax`. Рендер управляется собственным CDP-клиентом по WebSocket,
-без webdriver и скачивания отдельной копии браузера. Используется установленный Chrome,
-Chromium или Edge; собственного движка JavaScript/CSS здесь нет.
+The HTTP transport uses `curl_cffi`, a Python binding for native curl. `selectolax` parses HTML with native Lexbor.
+Rendering uses a built-in CDP client over WebSocket and an installed copy of Chrome, Chromium, or Edge.
+It requires neither WebDriver nor a separate browser download. JavaScript and CSS are handled by the browser.
 
-**Полностью невидимого браузера и гарантии прохождения Google CAPTCHA нет.**
-В версии 0.2.0 пробный Google-поиск с `headless=True` 21 октября 2026 года вернул
-HTTP 200 и 9 заголовков выдачи. Это результат одной проверки, а не гарантия будущих запросов.
-Проверки учитывают также IP, репутацию прокси, историю сессии, TLS и поведение.
+**Browser automation can be detected, and Google CAPTCHA can still block requests.**
+In version 0.2.0, a test Google search with `headless=True` on October 21, 2026 returned HTTP 200 and 9 result titles.
+That was a single test. These checks also consider IP addresses, proxy reputation, session history, TLS,
+and behavior.
 
-Исправлен воспроизводимый сигнал Pixelscan `IsDevtoolOpen`: убран ненужный `Runtime.enable`.
-В проверке на Chrome 155 он стал `Clear`; при повторном включении `Runtime.enable` снова
-получался `Detected`. Нативный размер окна согласован с viewport. В privacy-режиме
-User-Agent нормализован без `HeadlessChrome`, а Client Hints сохраняют реальную версию Chromium.
+A reproducible Pixelscan `IsDevtoolOpen` signal was fixed by removing the unnecessary use of `Runtime.enable`.
+In tests on Chrome 155, the result changed to `Clear`. Re-enabling `Runtime.enable` restored `Detected`.
+The native window size now matches the viewport. Privacy mode normalizes the User-Agent to omit
+`HeadlessChrome` while Client Hints retain the real Chromium version.
 
-## Установка
+## Installation
 
-Python 3.11+. Проверено на Windows, Python 3.13.12, Chrome 155.
-Поиск браузера предусмотрен также для Linux/macOS, но эти ОС здесь не проверялись.
+Requires Python 3.11+. Tested on Windows with Python 3.13.12 and Chrome 155.
+Browser discovery also supports Linux and macOS. Tests for this release ran on Windows.
 
 ```powershell
 uv sync
@@ -55,18 +50,17 @@ uv run easybrowser doctor
 uv run python examples/quickstart.py
 ```
 
-Или установите пакет в своё окружение:
+You can also install the package into your own environment:
 
 ```powershell
 python -m pip install .
 python -m easybrowser doctor
 ```
 
-`uv.lock` фиксирует проверенные версии. Три прямые зависимости: `curl_cffi`,
-`selectolax`, `websockets`. Chromium не входит в размер пакета. Для HTTP-режима
-браузер не нужен. Путь к нему задаётся через `executable=...` или `EASYBROWSER_EXECUTABLE`.
+`uv.lock` pins tested versions. The three direct dependencies are `curl_cffi`, `selectolax`, and `websockets`.
+The package excludes Chromium. HTTP mode runs without a browser. Use `executable=...` or `EASYBROWSER_EXECUTABLE` to set the browser path.
 
-## Быстрые запросы
+## Quick requests
 
 ```python
 from easybrowser import Browser
@@ -76,28 +70,27 @@ with Browser(privacy=True, seed=42, proxy=None) as browser:
     response.raise_for_status()
     print(response.status_code, response.elapsed)
     print([node.text() for node in response.css("p")])
-    print(browser.browser_started)  # False: Chromium не запускался
+    print(browser.browser_started)  # False: Chromium was not started
 ```
 
-`get`, `post` и `request(method, url, **kwargs)` возвращают `Document`:
-`url`, `status_code`, `headers` (нижний регистр ключей), `content`, `text`, `elapsed`,
-`mode`, `json()`, `css()`, `css_first()`, `raise_for_status()`.
-HTML-дерево строится при первом обращении к селекторам.
-`css_first()` возвращает `None`, если элемента нет.
+`get`, `post`, and `request(method, url, **kwargs)` return a `Document` with `url`, `status_code`, `headers` (lowercase keys), `content`,
+`text`, `elapsed`, `mode`, `json()`, `css()`, `css_first()`, and `raise_for_status()`.
+The HTML tree is built the first time a selector is used.
+`css_first()` returns `None` if the element is missing.
 
-Доступны параметры curl: `params`, `headers`, `data`, `json`, `timeout`, `allow_redirects`,
-`verify` и др. Ответ `Document` целиком хранится в памяти; `stream=True` отклоняется.
-Для больших файлов используйте `browser.download(url, path)` — запись прямо в файл
-без накопления body. Метод возвращает `Download` с `path`, `url`, `status_code`,
-`headers`, `bytes_written`, `elapsed`. При HTTP >=400, сетевой/дисковой ошибке и отмене
-временный файл удаляется, существующий целевой файл сохраняется. Родительская папка
-должна существовать. HTTP-сессия, cookies, TLS и прокси переиспользуются; Chromium не запускается.
-Небольшие синхронные записи в curl callback ограничивают память, но медленный диск
-может задерживать event loop. Публичного генератора чанков и browser downloads нет.
-HTTP-режим не исполняет JavaScript. Ошибка 403/429 возвращается как обычный ответ:
-автоматических повторов и переключения транспорта нет.
+Supported curl parameters include `params`, `headers`, `data`, `json`, `timeout`, `allow_redirects`, and `verify`.
+The entire `Document` response is held in memory. The API rejects `stream=True`.
+For large files, use `browser.download(url, path)` to write directly to disk without buffering the response body.
+It returns a `Download` with `path`, `url`, `status_code`, `headers`, `bytes_written`, and `elapsed`.
+On HTTP status >=400, network or disk error, or cancellation, the temporary file is deleted and
+any existing destination file is preserved. The parent directory must already exist. The download
+reuses the HTTP session, cookies, TLS, and proxy without starting Chromium. Small synchronous
+writes in the curl callback limit memory use. A slow disk can delay the event loop. The API
+provides neither a public chunk iterator nor browser downloads.
+HTTP mode skips JavaScript execution. It returns 403/429 as ordinary responses, without automatic
+retries or transport switching.
 
-## JavaScript, формы и скриншоты
+## JavaScript, forms, and screenshots
 
 ```python
 from easybrowser import Browser
@@ -106,10 +99,10 @@ with Browser(privacy=True, headless=True) as browser:
     with browser.open("https://example.com") as page:
         print(page.evaluate("document.title"))
         print(page.text("body"))
-        document = page.snapshot()  # Снимок DOM с CSS-селекторами
+        document = page.snapshot()  # A DOM snapshot with CSS selectors
         page.screenshot("page.png", full_page=True)
 
-    # Для своего сайта с динамической выдачей:
+    # For your own site with dynamic content:
     # document = browser.render(url, wait_for=".product-card")
     # with browser.open(url) as page:
     #     page.fill("input[name=q]", "query")
@@ -117,40 +110,37 @@ with Browser(privacy=True, headless=True) as browser:
     #     page.wait_for(".result", timeout=10, visible=True)
 ```
 
-`open()` оставляет вкладку открытой; используйте её контекстный менеджер или `page.close()`.
-`render()` возвращает снимок и закрывает вкладку. Браузер используется повторно до выхода
-из `with Browser(...)`. Для максимальной скорости переходите через `page.goto(url)`
-в уже открытой вкладке.
+`open()` leaves the tab open. Use its context manager or call `page.close()`.
+`render()` returns a snapshot and closes the tab. The browser is reused until exit from `with Browser(...)`.
+For the best performance, navigate an already open tab with `page.goto(url)`.
 
-По умолчанию `goto/open` ждут `DOMContentLoaded`. Допустимы `wait_until="load"`, `"commit"`
-и явный `"networkidle"` с `idle_time=0.5`, `max_inflight=0`. `load` может долго ждать
-сторонние ресурсы. Для готовности данных приложения используйте конкретный `wait_for()`.
-Сетевой покой учитывает наблюдаемые запросы CDP-сессии страницы, исключая WebSocket/EventSource;
-отдельные OOPIF/worker-сессии не суммируются. Слушатели устанавливаются перед навигацией
-и удаляются после ожидания. Обычный режим не включает дополнительное отслеживание.
-`page.wait_for_network_idle()` видит только запросы, начавшиеся после его вызова.
-Клик по умолчанию не ждёт навигацию. Для ожидаемого перехода —
-`page.click(selector, wait_navigation=True, timeout=10)` либо `with page.expect_navigation(): ...`.
-В async API используется `async with page.expect_navigation(): ...`.
-`fill` предназначен для input/textarea и генерирует input/change; `click` отправляет мышь через CDP.
+By default, `goto/open` wait for `DOMContentLoaded`. Other options are `wait_until="load"`, `"commit"`, and explicit `"networkidle"` with `idle_time=0.5` and `max_inflight=0`.
+`load` can spend a long time waiting for third-party resources. To tell when application data is ready,
+use a specific `wait_for()`. Network idle counts observed requests in the page's CDP session, excluding WebSocket
+and EventSource. Separate OOPIF and worker sessions are excluded. Listeners are registered before
+navigation and removed after the wait. The default mode adds no extra tracking.
+`page.wait_for_network_idle()` observes only requests that start after it is called.
+Clicks return without waiting for navigation by default. If a click should navigate, use `page.click(selector, wait_navigation=True, timeout=10)` or `with page.expect_navigation(): ...`.
+In the async API, use `async with page.expect_navigation(): ...`.
+`fill` works with input and textarea elements and dispatches input/change events. `click` sends mouse input over CDP.
 
-По умолчанию блокируются изображения, медиа и шрифты. CSS и JavaScript включены.
-Для точных скриншотов задайте `block_resources=()`. Блокировка по типу ресурса работает
-и с URL без расширения. Часть сайтов зависит от заблокированных ресурсов.
+Images, media, and fonts are blocked by default. CSS and JavaScript are enabled.
+For accurate screenshots, set `block_resources=()`. Blocking by resource type also works for URLs without extensions.
+Some sites depend on blocked resources.
 
-`headless=False` открывает обычное окно. Это API для парсинга и управления страницами;
-отдельной собственной панели адреса и закладок в проекте нет.
+`headless=False` opens a standard browser window. The project provides an API for scraping and page control and
+uses the browser's own address bar and bookmarks.
 
-## Checkbox Cloudflare Turnstile
+## Cloudflare Turnstile checkbox
 
 ```python
 from easybrowser import Browser
 
 with Browser(
     privacy=True, headless=True,
-    auto_turnstile=True,       # False по умолчанию
-    turnstile_timeout=25,      # Ожидание обнаруженной проверки, секунды
-    timeout=35,               # Таймаут навигации; ожидание проверки — отдельно
+    auto_turnstile=True,       # False by default
+    turnstile_timeout=25,      # How long to wait for a detected check, seconds
+    timeout=35,               # Navigation timeout; the check wait is separate
     block_resources=(),
 ) as browser:
     with browser.open("https://rucaptcha.com/demo/cloudflare-turnstile-challenge") as page:
@@ -158,52 +148,46 @@ with Browser(
         page.screenshot("turnstile.png", full_page=True)
 ```
 
-Параметр доступен у `Browser`, `AsyncBrowser` и `pool.session(auto_turnstile=True)`.
-Сначала обработчик слушает уже включённые события Page/Network: URL challenge iframe
-и заголовок `cf-mitigated: challenge`. До обнаружения iframe нет обхода DOM или JS-опроса
-страницы. После загрузки iframe он оставляет 3 секунды на естественное завершение
-проверки; успешный переход завершается сразу после стабилизации документа, без нажатия.
-Если виджет остаётся, обработчик находит iframe
+The option is available on `Browser`, `AsyncBrowser`, and `pool.session(auto_turnstile=True)`.
+The handler first listens to already enabled Page and Network events for a challenge iframe URL or a
+`cf-mitigated: challenge` header. Before it detects an iframe, it performs no DOM traversal or JavaScript polling.
+After the iframe loads, the handler allows 3 seconds for the challenge to complete naturally.
+On success, navigation completes once the document stabilizes, without a click.
+If the widget remains, the handler locates the iframe
 `https://challenges.cloudflare.com/cdn-cgi/challenge-platform/...`,
-включая закрытые shadow roots, и отправляет нажатие мыши в найденный checkbox.
-Учитываются прокрутка, масштабирование iframe, перекрывающие элементы и видимость.
-Уже отмеченные, отключённые и скрытые элементы пропускаются. Случайные checkbox
-на основной странице не нажимаются. Максимум три нажатия за один явный `goto()`;
-каждый найденный checkbox получает не более одного нажатия.
+including through closed shadow roots, and sends a mouse click to the checkbox it finds. It accounts
+for scrolling, iframe scaling, overlapping elements, and visibility. It skips checked, disabled, and
+hidden elements and leaves unrelated checkboxes on the main page alone. It sends at most three clicks
+per explicit `goto()` and clicks each detected checkbox at most once.
 
-`open/goto` с обычным ожиданием дополнительно ждут обнаруженную проверку.
-Если она не завершилась за `turnstile_timeout`, возвращается открытая страница с
-`page.challenge_status.state == "timeout"`; можно получить URL, выполнить JS или снять
-скриншот. Автонажатия после этого останавливаются до следующего явного `goto()`.
-Если исключение нужно явно, вызовите `page.wait_for_challenge(raise_on_timeout=True)`:
-оно поднимет `NavigationError`, оставив страницу открытой. Ошибки сети, таймаут самой
-навигации и отмена задачи по-прежнему передаются вызывающему коду. Полное время `goto`
-может включать оба бюджета: `timeout` для навигации и затем `turnstile_timeout`.
-`wait_until="commit"` возвращает управление раньше; обработчик продолжает работать в фоне.
-Для виджета, который сайт создаёт позднее, ждите нужный результат приложения через
-`page.wait_for(...)`; `page.wait_for_challenge(timeout=...)` проверяет уже присутствующий виджет.
-Статус `page.challenge_status` содержит `state`, `detected`, `clicks`, `reloads`, `error`.
-`reloads` — число переходов основного документа во время обнаруженной проверки;
-само по себе оно не указывает причину повторной проверки.
-Состояния: `disabled`, `idle`, `waiting`, `clicked`, `cleared`, `timeout`.
-`clicked` означает отправленное нажатие. `cleared` означает, что проверка исчезла либо
-страница получила ответы всех стандартных виджетов; серверное принятие токена отдельно
-этим не подтверждается. На страницах без обнаруженной проверки фонового polling нет.
+`open/goto` with standard waits also wait for a detected challenge to finish. If it is still active after `turnstile_timeout`,
+the call returns an open page with `page.challenge_status.state == "timeout"`. You can read the URL, run JavaScript, or take a screenshot.
+Automatic clicks stop until the next explicit `goto()`. To raise an exception on timeout, call `page.wait_for_challenge(raise_on_timeout=True)`.
+It raises `NavigationError` and leaves the page open. Network errors, navigation timeouts, and task cancellation
+still propagate to the caller. The total time for `goto` can include both budgets, `timeout` for navigation
+followed by `turnstile_timeout` for the challenge. `wait_until="commit"` returns earlier while the handler continues in the background.
+If the site adds a widget later, wait for the expected application result with `page.wait_for(...)`. `page.wait_for_challenge(timeout=...)` checks for a
+widget already present. `page.challenge_status` includes `state`, `detected`, `clicks`, `reloads`, and `error`.
+`reloads` counts main-document navigations during a detected challenge. The count alone cannot explain
+why another challenge appeared.
+Possible states are `disabled`, `idle`, `waiting`, `clicked`, `cleared`, and `timeout`.
+`clicked` means the handler sent a click. `cleared` means the challenge disappeared or the page received
+responses from all standard widgets. Server-side token acceptance requires a separate check. Pages
+without a detected challenge use no background polling.
 
-Отключение CDP при загрузке не включено: локальная проверка detach + reload показала
-сброс профиля — снова появились HeadlessChrome, исходные CPU/RAM, часовой пояс и GPU.
-Исправление 0.4.1 применяет профиль к дочерним процессам до запуска их скриптов,
-сохраняя управление браузером. `Runtime.enable` по-прежнему не используется.
+CDP stays connected during page load. In a local test, detaching and reloading reset the profile,
+bringing back HeadlessChrome, the original CPU and RAM values, the original timezone, and the original GPU.
+The 0.4.1 fix applies the profile to child processes before their scripts run and keeps the browser
+under CDP control. `Runtime.enable` remains disabled.
 
-Проверка rucaptcha на 0.4.2 в этом окружении: с `privacy=True, auto_turnstile=True`
-оба режима получили HTTP 200 и текст «Капча успешно пройдена!». Headless — 4,36 с,
-headed — 4,47 с от старта примера до снимка страницы; в обоих `state="cleared"`,
-`clicks=0`, `reloads=1`, ошибки профиля отсутствуют. Эти времена относятся к конкретным
-запускам, без прокси, на установленном Chrome. В 0.4.1 тот же включённый обработчик
-получал повторные 403; отключение обработчика позволяло headed завершить проверку.
-Исправление убрало раннее вмешательство и не подставляет ответы, токены или результаты теста.
+In this environment, rucaptcha tests on 0.4.2 with `privacy=True, auto_turnstile=True` returned HTTP 200 and
+“CAPTCHA passed successfully!” in both modes. From example startup to the screenshot, headless took
+4.36 s and headed took 4.47 s. Both runs reported `state="cleared"`, `clicks=0`, and `reloads=1`, with no profile errors.
+These times apply to those specific runs on the installed Chrome without a proxy. In 0.4.1, the same
+handler repeatedly returned 403 when enabled. Disabling it let headed mode complete the challenge.
+The fix removes early intervention and leaves responses, tokens, and test results untouched.
 
-Воспроизводимый пример сохраняет фактический результат и скриншот:
+This reproducible example saves the actual result and a screenshot:
 
 ```powershell
 uv run python examples/turnstile.py --output output/turnstile.json
@@ -211,18 +195,15 @@ uv run python examples/turnstile.py --native --output output/turnstile-native.js
 uv run easybrowser render https://example.com --auto-turnstile --turnstile-timeout 25
 ```
 
-CLI сохраняет HTML/скриншот и возвращает код 1 при HTTP-ошибке или таймауте проверки;
-статус и счётчики проверки выводятся в stderr.
+The CLI saves the HTML and screenshot and exits with code 1 on an HTTP error or a challenge timeout.
+It writes the challenge status and counters to stderr.
 
-Дополнительная проверка реального виджета с официальным тестовым ключом Cloudflare,
-который принудительно показывает checkbox: один клик, callback получен,
-`state="cleared"`. Тестовый ключ подтверждает работу взаимодействия с виджетом;
-это не результат прохождения production-проверки rucaptcha.
-Ключи описаны в [документации Cloudflare](https://developers.cloudflare.com/turnstile/troubleshooting/testing/).
-Пример `uv run python examples/turnstile_test_widget.py` запускает localhost-сервер,
-загружает настоящий виджет Cloudflare и сохраняет JSON и PNG в `output/`.
+An additional test used a real widget with Cloudflare's official test key that forces the checkbox to
+appear. It recorded one click, received the callback, and reported `state="cleared"`.
+These test-key results verify interaction with the widget only. See [Cloudflare's documentation](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) for the keys.
+`uv run python examples/turnstile_test_widget.py` starts a localhost server, loads the real Cloudflare widget, and saves JSON and PNG files to `output/`.
 
-## Собственный JavaScript
+## Custom JavaScript
 
 ```python
 with Browser(privacy=True, init_scripts=["window.myFlag = 123;"]) as browser:
@@ -239,28 +220,26 @@ with Browser(privacy=True, init_scripts=["window.myFlag = 123;"]) as browser:
         print(title, result)
 ```
 
-`evaluate(expression)` исполняет JS сейчас и ожидает Promise. `call(function, *args)`
-передаёт аргументы через JSON и возвращает сериализуемый результат без склеивания аргументов
-с кодом вручную. `add_init_script` исполняется до скриптов страницы при последующих навигациях.
-`evaluate` и `call` по умолчанию используют `user_gesture=False`: чтение страницы
-не создаёт нажатие или пользовательскую активацию. Для собственного JS, которому
-намеренно требуется такая активация, доступен `user_gesture=True`.
-`url_pattern` поддерживает `*` и `?`, сравнивается с полным URL, с учётом регистра.
-У `page.add_init_script` есть возвращаемый идентификатор и `remove_init_script(id)`.
-Скрипты Browser применяются к существующим вкладкам при следующей навигации и к новым вкладкам.
+`evaluate(expression)` runs JavaScript immediately and waits for a Promise to settle. `call(function, *args)` passes arguments as JSON
+and returns a serializable result, so you can pass values directly without interpolating them into code.
+`add_init_script` runs before page scripts on subsequent navigations.
+`evaluate` and `call` use `user_gesture=False` by default, so reads cause neither a click nor user activation.
+For custom JavaScript that intentionally requires user activation, use `user_gesture=True`.
+`url_pattern` accepts `*` and `?` and matches the full URL case-sensitively.
+`page.add_init_script` returns an ID. Use `remove_init_script(id)` to remove the script.
+Browser-level scripts apply to new tabs and to existing tabs on their next navigation.
 
-## 100 независимых сессий на сервере
+## 100 independent sessions on a server
 
-Используйте `AsyncBrowserPool`: ограниченное число экземпляров Chromium разделяет
-100 изолированных BrowserContext. У каждого контекста свои cookies, localStorage,
-сетевые настройки/прокси и параметры страниц. Контекст создаётся при первом рендере;
-одни HTTP-запросы браузер не запускают.
+Use `AsyncBrowserPool` to run 100 isolated BrowserContext instances across a limited number of Chromium instances.
+Each context has its own cookies, localStorage, network and proxy settings, and page settings.
+The context is created on the first render. HTTP requests alone leave the browser stopped.
 
 ```python
 import asyncio
 from easybrowser import AsyncBrowserPool
 
-async def main(url, proxies):  # proxies: список из 100 proxy URL или None
+async def main(url, proxies):  # proxies: a list of 100 proxy URLs, or None
     async with AsyncBrowserPool(
         processes=2, max_pages=8, max_sessions=100,
         temp_dir="/srv/easybrowser-tmp", cleanup=True, headless=True,
@@ -276,40 +255,36 @@ async def main(url, proxies):  # proxies: список из 100 proxy URL или
         return results
 ```
 
-`processes=2` — два корневых процесса Chromium с дочерними renderer/network/GPU-процессами,
-а не два процесса ОС всего. `max_pages=8` ограничивает одновременно открытые управляемые
-вкладки; остальные запросы создания вкладок ожидают свободный слот. Закрывайте страницы
-контекстным менеджером, иначе удерживаемые страницы займут все слоты.
+`processes=2` starts two root Chromium processes, each with child renderer, network, and GPU processes.
+`max_pages=8` caps the number of managed tabs open at a time. Further tab requests wait for a free slot.
+Use a context manager to close pages so open pages do not exhaust the available slots.
 
-Контексты сохраняются при закрытии вкладок и удаляются при `session.close()` или закрытии
-пула. Хранилища контекстов изолированы, но это не 100 виртуальных машин: бинарник Chromium,
-его дочерние службы и часть памяти общие. Сбой экземпляра Chromium затрагивает его контексты.
-Флаги запуска, `headless`, `mask_automation`, `temp_dir` и `cleanup` задаются на пул;
-прокси, fingerprint, init scripts и HTTP-сессия — на каждый `pool.session(...)`.
-Для синхронного кода есть `BrowserPool` с теми же параметрами и `pool.session(...)`.
+Contexts survive tab closure and are deleted by `session.close()` or when the pool closes. Context storage
+is isolated, while the Chromium binary, child services, and some memory are shared across the
+100 contexts. A Chromium instance crash affects its contexts. Launch flags, `headless`, `mask_automation`, `temp_dir`,
+and `cleanup` are set on the pool. Proxy, fingerprint, init scripts, and HTTP session are set for each
+`pool.session(...)`. For synchronous code, use `BrowserPool` with the same options and `pool.session(...)`.
 
-В пуле контексты off-record и не являются постоянными профилями на диске. `cleanup=False`
-сохраняет папки процессов для диагностики, но не превращает контексты в постоянные профили.
-Нужен отдельный профиль процесса на каждую сессию — используйте отдельные `Browser`;
-это дороже по памяти. `seed` делает настройки повторяемыми, но не гарантирует уникальность
-всех 100 отпечатков: набор реалистичных пресетов конечен.
+Pool contexts are off the record and have no persistent profiles on disk. `cleanup=False` keeps process
+directories for diagnostics while the contexts remain temporary. For a separate process profile
+per session, use separate `Browser` instances, which use more memory. `seed` makes settings reproducible.
+The finite set of realistic presets can produce duplicate fingerprints among the 100 sessions.
 
-Измерение на локальном HTML, Windows/Chrome 155: 100 контекстов, 2 экземпляра Chromium,
-8 активных вкладок, первый проход 7,19 с; пиковая сумма RSS около 1897 МиБ,
-после закрытия вкладок при сохранении 100 контекстов — около 1363 МиБ.
-Сумма RSS повторно учитывает общую память процессов; это не точная оценка уникальной RAM.
-Реальные тяжёлые страницы требуют другого объёма памяти и времени.
+In a benchmark against local HTML on Windows with Chrome 155, the first pass took 7.19 s with 100
+contexts, 2 Chromium instances, and 8 active tabs. Peak summed RSS was about 1897 MiB. It fell to
+about 1363 MiB after closing tabs and keeping 100 contexts. Summed RSS counts shared memory more
+than once, so it only approximates unique RAM use. Larger real-world pages have different memory
+and timing requirements.
 
-Начинайте серверный прогон с этих лимитов, затем измеряйте свои страницы скриптом
-`benchmarks/scaling.py`. Увеличение `max_pages` повышает активную нагрузку и память.
-`max_pages` относится к рендеру; параллельность HTTP задаётся через `concurrency` каждой сессии.
-На Linux для `headless=True` графический сеанс не нужен; для `headless=False` нужен DISPLAY.
-Linux-ветка предусмотрена, но текущие тесты выполнены на Windows.
+Start with these limits on the server and use `benchmarks/scaling.py` to measure your own pages. Increasing `max_pages`
+raises the active workload and memory use. `max_pages` applies to rendering. For HTTP, set `concurrency` on each
+session. On Linux, `headless=True` runs without a graphical session and `headless=False` requires DISPLAY. Linux is
+supported by the implementation. The current tests ran on Windows.
 
-Готовый пример: `examples/pool_100.py`. Он принимает `--proxy-file` с одним proxy URL на строку,
-`--sessions`, `--processes`, `--max-pages` и `--temp-dir`.
+See `examples/pool_100.py` for a ready-to-run example. It accepts `--proxy-file` with one proxy URL per line, along with
+`--sessions`, `--processes`, `--max-pages`, and `--temp-dir`.
 
-## Временная папка и очистка
+## Temporary directory and cleanup
 
 ```python
 with Browser(temp_dir=r"D:\browser-temp", cleanup=True, privacy=True) as browser:
@@ -317,44 +292,41 @@ with Browser(temp_dir=r"D:\browser-temp", cleanup=True, privacy=True) as browser
     print(browser.profile_path)  # D:\browser-temp\easybrowser-<random>
 ```
 
-`temp_dir` — родительская папка; создаётся, если её нет. Внутри создаётся собственная
-папка `easybrowser-*` с профилем, кешем, журналом и временными файлами процесса.
-Системные TMP/TEMP/TMPDIR передаются процессу с указанием его собственной подпапки.
-Загрузки файлов по умолчанию запрещены, чтобы не записывать их в пользовательский Downloads.
+`temp_dir` is the parent directory. It is created if needed. The library creates a separate `easybrowser-*`
+directory inside it for the profile, cache, log, and temporary process files. The process receives
+TMP/TEMP/TMPDIR pointing to its own subdirectory. File downloads are blocked by default to keep
+them out of the user's Downloads folder.
 
-`cleanup=True` по умолчанию удаляет созданную папку после остановки Chromium.
-`cleanup=False` оставляет её, путь доступен через `profile_path` после закрытия.
-Родительская папка и соседние файлы не удаляются: перед рекурсивным удалением проверяются
-абсолютный путь и метка владельца. Уборка больших папок выполняется в отдельном потоке.
-В пуле есть `pool.profile_paths`, по одной папке на экземпляр Chromium, а не на контекст.
-HTTP-режим не создаёт браузерный профиль. Аварийное завершение Python/SIGKILL не позволяет
-выполнить финальную очистку — для него нужен внешний сборщик временных папок.
+`cleanup=True` removes the generated directory after Chromium stops and is the default.
+`cleanup=False` keeps it. Its path remains available through `profile_path` after closing.
+Before deleting a directory recursively, the library checks its absolute path and ownership marker
+to protect the parent directory and neighboring files. Large directories are cleaned up in a separate
+thread. The pool exposes `pool.profile_paths`, with one directory per Chromium instance shared by its contexts.
+HTTP mode creates no browser profile. If Python terminates abruptly or receives SIGKILL, final
+cleanup requires an external temporary-directory cleaner.
 
-### Если прокси перестал отвечать
+### If the proxy stops responding
 
-Переход завершается ошибкой сети или по `timeout`; прямого подключения вместо прокси нет.
-Если пользователь уже закрыл окно Chrome, вкладку или контекст, последующий `close()`
-и выход из `with` завершают очистку без `BrowserClosedError`. Повторный `close()` безопасен.
-Операции чтения/навигации после закрытия по-прежнему сообщают об ошибке закрытого браузера.
-Вызовы `with Browser(...)` / `async with AsyncBrowser(...)` закрывают Chromium при выходе,
-включая выход по исключению. Если исключение перехвачено внутри блока, браузер остаётся
-доступен для повторного использования до `close()` или выхода из блока — это живая сессия,
-а не отдельный зависший процесс.
+Navigation ends with a network error or when `timeout` expires. There is no fallback to a direct connection.
+If the user already closed the Chrome window, tab, or context, a subsequent `close()` or exit from `with`
+completes cleanup without `BrowserClosedError`. Repeated calls to `close()` are safe. Reads and navigation after closing
+still report a closed-browser error.
+`with Browser(...)` / `async with AsyncBrowser(...)` close Chromium on exit, including when an exception leaves the block. If the block
+catches the exception, the same live browser session remains available until `close()` or block exit.
 
-Закрытие вкладок выполняется параллельно с отдельными короткими таймаутами CDP.
-Сбой `Browser.close`, отключение WebSocket или отмена задачи закрытия не пропускают
-завершение процессов. На Windows Chromium включён в отдельный Job Object с
-`KILL_ON_JOB_CLOSE`; на Linux/macOS используется собственная группа процессов.
-Очищается только дерево этого экземпляра, другие запущенные браузеры не затрагиваются.
-В пуле закрытие сессии освобождает её контекст и слоты вкладок; общие процессы живут
-до `pool.close()`. Отказ прокси одного контекста не закрывает соседние сессии.
+Tabs close in parallel with separate short CDP timeouts. Process termination still runs if `Browser.close` fails,
+the WebSocket disconnects, or the close task is canceled. On Windows, Chromium runs in a separate
+Job Object with `KILL_ON_JOB_CLOSE`. On Linux and macOS, it runs in its own process group. Cleanup is limited to
+that instance's process tree and leaves other browsers running. Closing a pooled session releases its
+context and tab slots. Shared processes stay alive until `pool.close()`. A proxy failure in one context leaves
+neighboring sessions open.
 
-На Windows закрытие Job Object при завершении самого Python также завершает включённые
-в него процессы. Это не удаляет временные файлы. Для Linux/macOS при `SIGKILL` Python
-нужен внешний supervisor/cgroup для аварийного завершения дерева. В этой среде проверен
-Windows; реализация групп процессов для других ОС здесь не запускалась.
+On Windows, termination of Python closes its Job Object and stops the processes in it. Temporary
+files remain on disk. On Linux and macOS, if Python receives `SIGKILL`, an external supervisor or cgroup
+is required to stop the process tree. This environment was used to test Windows. The process group
+implementations for the other operating systems were untested here.
 
-## Параллельная работа
+## Parallel operation
 
 ```python
 import asyncio
@@ -375,55 +347,53 @@ async def main():
 asyncio.run(main())
 ```
 
-Пул создаёт ограниченное число задач; результаты сохраняют порядок URL. Список URL и ответы
-хранятся в памяти, поэтому большие обходы подавайте порциями. При `return_exceptions=False`
-ошибка задачи отменяет пакет и поднимает `ExceptionGroup`. HTTP 4xx/5xx сами по себе исключения
-не вызывают. Для JavaScript есть `await browser.new_page()`, `await browser.open()` и
-`await page.goto()`; разные вкладки работают параллельно.
+The pool creates a bounded number of tasks and returns results in URL order. It keeps the URL list
+and responses in memory, so split large crawls into batches. With `return_exceptions=False`, a task error cancels the batch
+and raises an `ExceptionGroup`. HTTP 4xx/5xx responses alone do not raise exceptions. For JavaScript, use `await browser.new_page()`,
+`await browser.open()`, and `await page.goto()`. Different tabs operate in parallel.
 
-Один `AsyncBrowser` привязан к одному event loop. Закрывайте его после завершения активных
-операций. Синхронный `Browser` обслуживает свой event loop в одном потоке.
-На Windows стандартный Proactor loop вызывает предупреждение curl и дополнительный
-selector-поток; это поддерживаемый режим. В `examples/parallel.py` есть вариант с локальным
-`asyncio.Runner(loop_factory=asyncio.SelectorEventLoop)` без изменения глобальных настроек.
+Each `AsyncBrowser` is bound to one event loop. Close it after active operations complete. The synchronous `Browser`
+runs its own event loop in one thread. On Windows, the default Proactor loop causes a curl warning and
+starts an additional selector thread. This mode is supported. `examples/parallel.py` shows how to use a local `asyncio.Runner(loop_factory=asyncio.SelectorEventLoop)`
+without changing global settings.
 
-## Прокси
+## Proxies
 
 ```python
-Browser(proxy=None)  # Прямое подключение, системные/ENV-прокси игнорируются
+Browser(proxy=None)  # Direct connection; system and environment proxies are ignored
 Browser(proxy="http://127.0.0.1:8080")
 Browser(proxy="http://user:password@host:8080")
 Browser(proxy="https://user:password@host:8443")
 Browser(proxy="socks5h://host:1080")
 ```
 
-Прокси задаётся на сессию и применяется к HTTP и рендеру. При его сбое нет отката на прямое
-соединение. В HTTP-режиме поддерживается SOCKS5 с паролем; в Chromium — SOCKS5 без пароля,
-HTTP/HTTPS с паролем. Авторизованный SOCKS для рендера отклоняется до запуска браузера.
-`socks5h` передаёт DNS-разрешение прокси; для SOCKS в Chromium также отключено локальное
-разрешение целевых имён. Локальные адреса тоже идут через выбранный прокси,
-а соединение управления CDP остаётся на loopback.
+A proxy is set per session and applies to HTTP and rendering. Proxy failures never fall back to a
+direct connection. HTTP mode supports password-authenticated SOCKS5. Chromium supports SOCKS5 without
+authentication and HTTP/HTTPS with password authentication. An authenticated SOCKS proxy for rendering
+is rejected before Chromium starts. `socks5h` delegates DNS resolution to the proxy. SOCKS in Chromium also
+disables local resolution of destination names. Local addresses use the configured proxy too, while
+the CDP control connection stays on loopback.
 
-Логин/пароль нужно URL-кодировать при наличии специальных символов. Учётные данные
-HTTP-прокси не передаются в ответ на запрос авторизации самого сайта. Для CLI можно
-задать `EASYBROWSER_PROXY`, чтобы не передавать пароль в аргументах команды.
+URL-encode usernames and passwords that contain special characters. HTTP proxy credentials are
+withheld when the website itself requests authentication. For CLI use, set `EASYBROWSER_PROXY` to keep the
+password out of the command arguments.
 
-Локальные тесты проверяют HTTP-прокси с авторизацией, SOCKS5, SOCKS5 с паролем в HTTP-режиме
-и удалённое DNS-разрешение. TLS до HTTPS-прокси отдельно не проверялся.
+Local tests cover authenticated HTTP proxies, SOCKS5, password-authenticated SOCKS5 in HTTP mode,
+and remote DNS resolution. TLS to an HTTPS proxy was untested separately.
 
-## Что меняет privacy=True
+## What privacy=True changes
 
-Один профиль сохраняется между вкладками и переходами. `seed` делает его воспроизводимым.
-Без seed создаётся новый профиль.
+A single profile persists across tabs and navigations. `seed` makes it reproducible.
+Omitting the seed generates a new profile.
 
-- Язык JavaScript, navigator.languages и Accept-Language нативно через CDP.
-- Часовой пояс через CDP; реальные UTC-часы не меняются.
-- Размер viewport/screen и масштаб 1.
-- `navigator.hardwareConcurrency` — число логических ядер, не процессов ОС.
-- `navigator.deviceMemory` (JS, если значение отличается) и строки WebGL.
-- User-Agent без маркера HeadlessChrome с реальными версиями/платформой Client Hints.
-- `navigator.webdriver` через параметр запуска Blink `AutomationControlled`.
-- Ограничение непроксируемого UDP WebRTC; применяется также при использовании прокси.
+- Sets the JavaScript language, navigator.languages, and Accept-Language natively through CDP.
+- Sets the timezone through CDP and leaves the actual UTC clock unchanged.
+- Sets the viewport and screen dimensions and a scale of 1.
+- Sets `navigator.hardwareConcurrency` to the logical core count, which is independent of the OS process count.
+- Sets `navigator.deviceMemory` in JavaScript if the value differs and sets WebGL strings.
+- Removes the HeadlessChrome marker from the User-Agent and keeps the real versions and platform in Client Hints.
+- Sets `navigator.webdriver` through the Blink launch flag `AutomationControlled`.
+- Restricts unproxied WebRTC UDP traffic, including when a proxy is configured.
 
 ```python
 from easybrowser import Browser, Fingerprint
@@ -436,53 +406,49 @@ with Browser(fingerprint=profile) as browser:
     pass
 ```
 
-Часть параметров задаётся нативно через CDP, часть — скриптом до скриптов страницы.
-Эти JS-переопределения обнаружимы. WebGL меняет строки, а не реальную видеокарту и результат
-рендеринга. В стандартном режиме Canvas/Audio остаются нативными; в расширенном защищены
-поддерживаемые методы чтения данных. Шрифты ОС, WebGPU, AudioWorklet
-и автоматически открытые сайтом окна не получают полной маскировки. Профиль применяется
-к iframe в отдельных процессах и их workers. API относится к явно
-созданным вкладкам; полного API iframe/popups пока нет. Платформа и версия браузера берутся
-у установленного Chromium. Один локально перехваченный HTTPS-документ нужен при первом
-рендере для чтения нативных Client Hints; внешний запрос к этому адресу не отправляется,
-результат кешируется на экземпляр Chromium. `mask_automation=False` в Fingerprint отключает
-параметр запуска для webdriver; в пуле он должен совпадать с настройкой пула.
+Some settings use native CDP overrides. Others use a script that runs before page scripts.
+These JavaScript overrides are detectable. WebGL changes only the strings, leaving the GPU and
+rendered output unchanged. Standard mode leaves Canvas and Audio native. Extended mode protects
+supported readback methods. OS fonts, WebGPU, AudioWorklet, and windows opened automatically by the
+site receive limited masking. The profile applies to out-of-process iframes and their workers.
+The API covers explicitly created tabs. Full iframe and popup APIs are still unavailable.
+The platform and browser version come from the installed Chromium build. On the first render, the
+library uses a locally intercepted HTTPS document to read native Client Hints. It sends no external
+request to that address and caches the result per Chromium instance. `mask_automation=False` in Fingerprint disables the
+webdriver launch flag. In a pool, it must match the pool setting.
 
-Подмена `device_memory=8` при реальном значении 32 обнаруживается Pixelscan как изменение
-JS-getter. На Chrome 155 в этом окружении получались `IsDevtoolOpen=Clear`,
-`HeadlessChrome=Clear`, `AdvancedBotDetection=Clear`, но `DeviceMemory=Detected`.
-Если нужна нативная память без этого переопределения, задайте
-`Fingerprint(device_memory=None)` или `replace(Fingerprint.generate(seed), device_memory=None)`.
-В этом варианте при проверке Pixelscan все четыре категории были `Clear`.
-Это раскрывает нативное значение памяти, а не маскирует его. Поддерживаются также
-значения памяти 0.25, 0.5, 1, 2, 4, 8, 16 и 32.
+Pixelscan detects overriding `device_memory=8` when the actual value is 32 as a change to the JavaScript getter.
+In this environment, Chrome 155 reported `IsDevtoolOpen=Clear`, `HeadlessChrome=Clear`, and `AdvancedBotDetection=Clear`, alongside `DeviceMemory=Detected`.
+To use the native memory value without an override, set `Fingerprint(device_memory=None)` or `replace(Fingerprint.generate(seed), device_memory=None)`.
+Pixelscan then reported `Clear` in all four categories. This exposes the native memory value.
+Supported memory values also include 0.25, 0.5, 1, 2, 4, 8, 16, and 32.
 
-Для HTTP действует профиль TLS/HTTP `impersonate="chrome"` из curl и выбранный язык.
-Версия этого профиля может отличаться от установленного Chromium. Cookie-перенос не делает
-транспорты одинаковыми. Часовой пояс нужно согласовывать с регионом прокси самостоятельно.
+HTTP mode uses curl's `impersonate="chrome"` TLS/HTTP profile and the selected language. The profile version can differ
+from the installed Chromium version. The transports retain their own behavior after cookie transfer.
+Set the timezone to match the proxy region yourself.
 
-## Cookies между транспортами
+## Cookies across transports
 
 ```python
 with Browser() as browser:
     with browser.open("https://example.com") as page:
         browser.sync_cookies("to_http")
         response = browser.get("https://example.com")
-        # browser.sync_cookies("to_browser") — обратное направление
+        # browser.sync_cookies("to_browser") goes the other way
 ```
 
-Cookies изначально раздельные. Явный перенос сохраняет domain/path/secure/expires/HttpOnly/SameSite
-по доступным данным. Это слияние: удаление в одном транспорте не удаляет cookie в другом.
-Partitioned cookies пропускаются; localStorage, IndexedDB и sessionStorage не копируются.
-Сайт может привязать сессию к конкретному клиенту.
+Each transport starts with its own cookies. Explicit transfer preserves domain/path/secure/expires/HttpOnly/SameSite
+where the data is available. Transfer merges the cookies, so deleting a cookie in one transport leaves
+it in the other. Transfer skips partitioned cookies and leaves localStorage, IndexedDB, and sessionStorage
+untouched. A site may bind a session to a specific client.
 
-## Состояние браузерной сессии
+## Browser session state
 
-`browser.save_storage_state(path)` атомарно сохраняет JSON с cookies Chromium и
-localStorage/sessionStorage **уже открытых HTTP(S) origin**. `load_storage_state(path)`
-явно сливает данные в текущий контекст; HTTP cookie jar не меняется.
-Оба метода доступны в синхронном и асинхронном API и требуют запущенного Chromium.
-Они не открывают страницы, не делают навигаций и не добавляют init scripts/Runtime events.
+`browser.save_storage_state(path)` atomically saves a JSON file with Chromium cookies and localStorage/sessionStorage for
+**already open HTTP(S) origins**. `load_storage_state(path)` explicitly merges the data into the current context and
+leaves the HTTP cookie jar unchanged. Both methods are available in the synchronous and asynchronous APIs
+and require Chromium to be running. They leave page creation, navigation, init scripts, and Runtime events
+to the caller.
 
 ```python
 from easybrowser import Browser
@@ -493,16 +459,15 @@ with Browser(privacy=True, seed="identity-001") as browser:
         browser.load_storage_state("state.json")
 ```
 
-На каждый сохранённый origin должна быть открыта ровно одна вкладка: sessionStorage
-принадлежит вкладке. Отсутствующие/неоднозначные origin и неверная структура файла
-отклоняются до записи. Восстановление не транзакционно при последующем сбое CDP;
-завершите параллельные навигации перед вызовом. Может понадобиться явный `page.goto(page.url)`,
-если приложение уже прочитало старое состояние. Сами записи могут создавать обычные
-storage-события. IndexedDB, iframe storage и partitioned cookies не включены; пропуски
-partitioned cookies считаются в результате. Для cookie-only снимка можно закрыть страницы,
-оставив движок работающим. JSON содержит данные сессии — храните его как приватный файл.
+Exactly one tab must be open per saved origin because sessionStorage belongs to a tab. Missing or
+ambiguous origins and invalid file structures are rejected before writes begin. A later CDP failure can
+leave a partial restore. Finish concurrent navigations before calling this method. If the application has
+already read the old state, you may need an explicit `page.goto(page.url)`. Writes can generate ordinary storage events.
+Snapshots exclude IndexedDB, iframe storage, and partitioned cookies. The result counts skipped partitioned
+cookies. For a cookies-only snapshot, close the pages and keep the engine running. The JSON contains
+session data. Store it as a private file.
 
-## CLI и диагностика
+## CLI and diagnostics
 
 ```powershell
 uv run easybrowser doctor
@@ -515,12 +480,12 @@ uv run easybrowser render https://example.com --temp-dir D:\browser-temp --keep-
 uv run python examples/google_search.py "Python official documentation"
 ```
 
-Пример Google делает обычный поиск и сообщает о проверке; автоматического решения CAPTCHA нет.
-Каждый Chromium использует отдельную временную папку. Личный профиль не читается.
-При нормальном закрытии папка удаляется; при аварийном завершении самого Python уборка
-не гарантируется. Chromium sandbox и проверка TLS-сертификатов не отключаются.
+The Google example runs a regular search and reports any challenge it encounters. It does not solve
+CAPTCHAs automatically. Each Chromium instance uses a separate temporary directory. It never reads
+your personal profile. On normal shutdown, the temporary directory is removed. If Python terminates
+abruptly, the directory may remain. Chromium sandboxing and TLS certificate verification stay enabled.
 
-## Проверки и скорость
+## Tests and performance
 
 ```powershell
 uv sync --group dev
@@ -536,22 +501,21 @@ uv run python examples/turnstile.py --output output/turnstile.json
 uv build
 ```
 
-Тесты используют локальный сайт, локальные прокси и локально отданный макет checkbox,
-без запросов к Google/Cloudflare. Отдельный пример `examples/turnstile.py` обращается к демосайту.
-Проверяются обрыв и молчание прокси, отсутствие прямого fallback, отказ транспорта,
-авария корневого процесса, отмена закрытия и изоляция соседних контекстов.
-Браузерные тесты пропускаются, если Chromium не установлен. Бенчмарк сравнивает прямой curl,
-синхронный HTTP API, пакет запросов и переходы в повторно используемой вкладке.
-Отдельно измеряется запуск Chromium. Это маленький HTML на loopback с прогретыми соединениями,
-а не прогноз скорости реальных сайтов. В сети время JavaScript/layout/загрузки может
-многократно превышать стоимость API.
+The tests use a local site, local proxies, and a locally served mock checkbox without sending requests
+to Google or Cloudflare. The separate `examples/turnstile.py` example contacts a demo site. The tests cover proxy
+disconnection and unresponsiveness, the absence of direct fallback, transport failure, root process
+crashes, cancellation during shutdown, and isolation between neighboring contexts. Browser tests are
+skipped if Chromium is missing. The benchmark compares direct curl, the synchronous HTTP API, a batch
+of requests, and navigation in a reused tab. It measures Chromium startup separately. The benchmark
+uses a small HTML page over loopback and warmed connections. On real sites, JavaScript, layout, and
+downloads can take many times longer than the API calls.
 
-`scaling.py` использует `psutil` из dev-зависимостей; в runtime пакета он не требуется.
-`probe_browser.py` явно посещает указанный сайт (по умолчанию Pixelscan), сохраняет JSON/PNG.
-`--runtime-events` предназначен только для воспроизведения отличия с `Runtime.enable`.
-Это отдельная диагностика, а не часть автоматических тестов.
+`scaling.py` uses `psutil` from the development dependencies. The package does not require it at runtime.
+`probe_browser.py` explicitly visits the specified site (Pixelscan by default) and saves JSON and PNG files.
+`--runtime-events` is only for reproducing the difference with `Runtime.enable`. Run this diagnostic separately from the
+automated tests.
 
-## Документация используемых технологий
+## Technology references
 
 - [curl_cffi](https://curl-cffi.readthedocs.io/en/latest/quick_start.html)
 - [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)
