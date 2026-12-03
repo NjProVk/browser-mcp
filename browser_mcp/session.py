@@ -125,6 +125,18 @@ class Tab:
         self.sessions.clear()
 
 
+PRIVACY = {"standard": True, "on": True, "true": True, "1": True, "extended": "extended",
+           "off": False, "false": False, "0": False}
+
+
+def privacy_setting():
+    """Fingerprint protection from BROWSER_MCP_PRIVACY: standard (the default), extended, or off."""
+    value = (os.getenv("BROWSER_MCP_PRIVACY") or "standard").strip().lower()
+    if value not in PRIVACY:
+        raise ValueError("BROWSER_MCP_PRIVACY must be standard, extended or off")
+    return PRIVACY[value]
+
+
 class Session:
     def __init__(self):
         self.browser = None
@@ -180,7 +192,7 @@ class Session:
             timeout=timeout,
             proxy=proxy_url(proxy_string),
             extensions=extensions,
-            privacy=True,
+            privacy=privacy_setting(),
             block_resources=(),
             # No executable: easybrowser takes EASYBROWSER_EXECUTABLE, or finds Chrome, Edge or
             # Chromium on Windows, macOS and Linux.

@@ -179,3 +179,32 @@ def test_the_browser_is_found_without_the_program_files_variables(monkeypatch):
     for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432", "EASYBROWSER_EXECUTABLE"):
         monkeypatch.delenv(name, raising=False)
     assert Path(find_browser()).is_file()
+
+
+@pytest.mark.parametrize("value, expected", [(None, True), ("standard", True), ("extended", "extended"),
+                                             ("off", False), ("OFF", False), ("0", False)])
+async def test_fingerprint_protection_is_on_unless_switched_off(tmp_path, monkeypatch, value, expected):
+    from browser_mcp import session as session_module
+
+    made = []
+
+    def recorder(**options):
+        made.append(options)
+        raise RuntimeError("recorded")
+
+    monkeypatch.setattr(session_module, "AsyncBrowser", recorder)
+    monkeypatch.setenv("BROWSER_MCP_DATA_DIR", str(tmp_path))
+    if value is None:
+        monkeypatch.delenv("BROWSER_MCP_PRIVACY", raising=False)
+    else:
+        monkeypatch.setenv("BROWSER_MCP_PRIVACY", value)
+    with pytest.raises(RuntimeError, match="recorded"):
+        await Session().initialize(headless=True)
+    assert made[0]["privacy"] == expected
+
+
+async def test_an_unknown_privacy_value_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("BROWSER_MCP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BROWSER_MCP_PRIVACY", "maybe")
+    with pytest.raises(ValueError, match="standard, extended or off"):
+        await Session().initialize(headless=True)
