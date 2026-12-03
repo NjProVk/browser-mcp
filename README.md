@@ -38,7 +38,8 @@ In the client, choose **Streamable HTTP** and enter `http://127.0.0.1:8000/sse`.
 ## Browser and files
 
 - `browser_init` accepts a proxy, a timeout in seconds, comma-separated paths to unpacked extensions, `load_mode` (`normal`, `eager`, `none`), and URL blocking patterns in `load_filter`. Chromium supports HTTP(S) proxies with optional authentication and SOCKS5 proxies without authentication.
-- The engine locates the browser automatically. To select a specific build, set `EASYBROWSER_EXECUTABLE` to the full path to its executable. Loading unpacked extensions was tested with an installed copy of Chrome 156. The bundled browser, version 138, rejects unpacked extensions.
+- The engine locates the browser automatically. To select a specific build, set `EASYBROWSER_EXECUTABLE` to the full path to its executable. Loading unpacked extensions was tested with an installed copy of Chrome 156.
+- Pages open with easybrowser's fingerprint protection (`privacy=True`): one consistent profile (user agent, languages, time zone, CPU, memory, WebGL) for a page, its workers and its iframes. See [profiles and fingerprint protection](docs/PRIVACY.md) for what it does and does not do.
 - Enable network logging for the main document before navigation with `browser_navigate(use_network=true)`. To monitor subsequent actions, call `browser_network_list`. Use `id` with `browser_network_get` to retrieve request details and the response body.
 - The tools accept CSS, XPath, and shorthand selectors such as `text=Sign in`, `tag:input@name=email`, and `@id=submit`. Use the `css:` or `xpath:` prefix to select a syntax explicitly.
 - To work in an iframe, select a path from `browser_list_frames` using `browser_switch_frame`. An empty path returns to the main page. `get_page_screenshot(full_page=true)` captures the entire document at the top level and only the visible area when an iframe is selected.

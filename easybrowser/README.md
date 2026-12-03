@@ -24,6 +24,7 @@ Standard and extended modes were tested on `deviceandbrowserinfo.com/are_you_a_b
 flags showing `false`. A separate run loaded the specified DataDome article with HTTP 200 after waiting
 for its title. The exact cause of the earlier intermediate 403 remains unknown.
 `privacy="extended"` covers Canvas, Audio, and WebGL. Math is enabled separately.
+See [profiles and fingerprint protection](../docs/PRIVACY.md) for the details and the limits.
 
 The HTTP transport uses `curl_cffi`, a Python binding for native curl. `selectolax` parses HTML with native Lexbor.
 Rendering uses a built-in CDP client over WebSocket and an installed copy of Chrome, Chromium, or Edge.
