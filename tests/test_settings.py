@@ -150,3 +150,20 @@ async def test_image_referer_and_html_login_response(settings_site):
         assert not (session.download_dir / "login.png").exists()
     finally:
         await session.close()
+
+
+async def test_no_browser_path_is_built_in(tmp_path, monkeypatch):
+    """easybrowser finds Chrome, Edge or Chromium on the machine (or takes EASYBROWSER_EXECUTABLE)."""
+    from browser_mcp import session as session_module
+
+    made = []
+
+    def recorder(**options):
+        made.append(options)
+        raise RuntimeError("recorded")
+
+    monkeypatch.setattr(session_module, "AsyncBrowser", recorder)
+    monkeypatch.setenv("BROWSER_MCP_DATA_DIR", str(tmp_path))
+    with pytest.raises(RuntimeError, match="recorded"):
+        await Session().initialize(headless=True)
+    assert made and made[0].get("executable") is None

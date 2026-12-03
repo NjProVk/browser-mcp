@@ -182,7 +182,8 @@ class Session:
             extensions=extensions,
             privacy=True,
             block_resources=(),
-            executable=os.getenv("EASYBROWSER_EXECUTABLE") or os.getenv("AGENT_SIM_CHROME_PATH") or "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            # No executable: easybrowser takes EASYBROWSER_EXECUTABLE, or finds Chrome, Edge or
+            # Chromium on Windows, macOS and Linux.
         )
         await self.close()
         self.browser = browser

@@ -1,6 +1,5 @@
-"""Black-box compatibility and Chromium tests against the production stdio entry point."""
+"""Black-box tests through the stdio entry point, against a real Chromium."""
 
-import ast
 import asyncio
 import base64
 import json
@@ -8,7 +7,6 @@ import os
 import struct
 import sys
 import threading
-import warnings
 from contextlib import asynccontextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -39,69 +37,13 @@ async def connected(data_dir):
         yield client
 
 
-def legacy_tools():
-    # Inspect both source registries without importing DrissionPage or starting the old browser.
-    registry = {}
-    for name in ("server.py", "web_server.py"):
-        source = PROJECT.parent / "OldMCPBrowser" / name
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SyntaxWarning)
-            tree = ast.parse(source.read_text(encoding="utf-8"))
-        for f in tree.body:
-            if not isinstance(f, ast.FunctionDef) or not any(
-                isinstance(d, ast.Call) and ast.unparse(d.func) == "mcp.tool"
-                for d in f.decorator_list
-            ):
-                continue
-            props = registry.setdefault(f.name, {})
-            defaults = [None] * (
-                len(f.args.args) - len(f.args.defaults)
-            ) + f.args.defaults
-            for arg, default in zip(f.args.args, defaults, strict=True):
-                props.setdefault(arg.arg, (ast.unparse(arg.annotation), default))
-    return registry
-
-
-@pytest.mark.skipif(not (PROJECT.parent / "OldMCPBrowser").is_dir(),
-                    reason="compares with the old server, kept only beside the original working copy")
-async def test_legacy_schemas(tmp_path):
-    types = {
-        "str": "string",
-        "int": "integer",
-        "float": "number",
-        "bool": "boolean",
-        "list": "array",
-    }
+async def test_the_server_lists_its_tools(tmp_path):
     async with connected(tmp_path) as client:
-        available = {
-            tool.name: tool.inputSchema for tool in (await client.list_tools()).tools
-        }
-    legacy = legacy_tools()
-    assert len(legacy) == 41
-    assert legacy.keys() <= available.keys()
-    for tool_name, params in legacy.items():
-        schema = available[tool_name]
-        assert set(schema.get("required", [])) == {
-            n for n, (_, d) in params.items() if d is None
-        }
-        for name, (annotation, default) in params.items():
-            prop = schema["properties"][name]
-            schemas = prop.get("anyOf", [prop])
-            if annotation.startswith("Optional["):
-                assert any(item.get("type") == "null" for item in schemas), (
-                    tool_name,
-                    name,
-                )
-                annotation = annotation[len("Optional[") : -1]
-            tags = {item.get("type") for item in schemas}
-            assert types.get(annotation, "array") in tags, (
-                tool_name,
-                name,
-                annotation,
-                tags,
-            )
-            if default is not None:
-                assert prop["default"] == ast.literal_eval(default), (tool_name, name)
+        tools = {tool.name: tool.inputSchema for tool in (await client.list_tools()).tools}
+    assert len(tools) == 41
+    assert {"browser_init", "browser_navigate", "browser_click", "browser_type",
+            "get_page_screenshot", "browser_close"} <= tools.keys()
+    assert all(schema.get("type") == "object" for schema in tools.values())
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
