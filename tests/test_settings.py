@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -167,3 +168,14 @@ async def test_no_browser_path_is_built_in(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="recorded"):
         await Session().initialize(headless=True)
     assert made and made[0].get("executable") is None
+
+
+def test_the_browser_is_found_without_the_program_files_variables(monkeypatch):
+    """MCP clients start servers without PROGRAMFILES on Windows; the browser is still found."""
+    try:
+        find_browser()
+    except BrowserNotFoundError as exc:
+        pytest.skip(str(exc))
+    for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432", "EASYBROWSER_EXECUTABLE"):
+        monkeypatch.delenv(name, raising=False)
+    assert Path(find_browser()).is_file()

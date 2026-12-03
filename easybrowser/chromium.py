@@ -16,6 +16,22 @@ from .storage import ProfileDirectory
 from .workers import Workers
 
 
+def registered_browsers() -> list[Path]:
+    """Where Windows says Chrome and Edge are installed (their App Paths entries)."""
+    import winreg
+
+    found = []
+    for name in ("chrome.exe", "msedge.exe"):
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            key = f"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{name}"
+            try:
+                with winreg.OpenKey(hive, key) as entry:
+                    found.append(Path(winreg.QueryValue(entry, None).strip('"')))
+            except OSError:
+                pass
+    return found
+
+
 def find_browser(executable: str | Path | None = None) -> str:
     explicit = executable or os.environ.get("EASYBROWSER_EXECUTABLE")
     if explicit:
@@ -26,17 +42,26 @@ def find_browser(executable: str | Path | None = None) -> str:
         raise BrowserNotFoundError("Configured Chromium executable does not exist")
     candidates: list[Path] = []
     if sys.platform == "win32":
-        for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
-            root = os.environ.get(base)
-            if root:
-                candidates.extend(
-                    Path(root) / suffix
-                    for suffix in (
-                        "Google/Chrome/Application/chrome.exe",
-                        "Microsoft/Edge/Application/msedge.exe",
-                        "Chromium/Application/chrome.exe",
-                    )
+        # MCP clients start servers with a short environment that has no PROGRAMFILES, so the
+        # standard folders are tried by name too, and then the paths browsers register.
+        drive = os.environ.get("SYSTEMDRIVE", "C:")
+        roots = (
+            os.environ.get("PROGRAMFILES"),
+            os.environ.get("PROGRAMFILES(X86)"),
+            os.environ.get("LOCALAPPDATA"),
+            f"{drive}\\Program Files",
+            f"{drive}\\Program Files (x86)",
+        )
+        for root in dict.fromkeys(root for root in roots if root):
+            candidates.extend(
+                Path(root) / suffix
+                for suffix in (
+                    "Google/Chrome/Application/chrome.exe",
+                    "Microsoft/Edge/Application/msedge.exe",
+                    "Chromium/Application/chrome.exe",
                 )
+            )
+        candidates.extend(registered_browsers())
     elif sys.platform == "darwin":
         candidates.extend(
             Path(p)

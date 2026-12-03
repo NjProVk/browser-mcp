@@ -25,10 +25,13 @@ PNG = base64.b64decode(
 
 @asynccontextmanager
 async def connected(data_dir):
+    # The environment an MCP client gives: the SDK's short default (no PROGRAMFILES on Windows)
+    # plus what the configuration sets, here the test's own import path.
+    own = {name: os.environ[name] for name in ("PYTHONPATH",) if name in os.environ}
     server = StdioServerParameters(
         command=sys.executable,
         args=[str(PROJECT / "server.py")],
-        env={**os.environ, "BROWSER_MCP_DATA_DIR": str(data_dir), "PYTHONUTF8": "1"},
+        env={**own, "BROWSER_MCP_DATA_DIR": str(data_dir), "PYTHONUTF8": "1"},
         cwd=data_dir,
     )
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
