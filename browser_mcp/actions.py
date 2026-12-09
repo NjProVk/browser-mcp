@@ -1,11 +1,13 @@
-"""Frame-aware DOM actions using the running EasyBrowser Chromium session."""
+"""Frame-aware DOM actions in the running Chromium session."""
 
 import asyncio
 import math
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
-from easybrowser import EasyBrowserError
+from leanpage import LeanpageError
+
+from .session import inside
 
 _KEYS = {
     "enter": ("Enter", "Enter", 13),
@@ -249,7 +251,7 @@ def register(tool, s):
                 results.append(
                     {"selector": selector, "status": "success", "value": value, "type": kind}
                 )
-            except (EasyBrowserError, ValueError, LookupError, TypeError, TimeoutError) as exc:
+            except (LeanpageError, ValueError, LookupError, TypeError, TimeoutError) as exc:
                 results.append({"selector": selector, "status": "error", "message": str(exc)})
         total = len(fields)
         ok = sum(row["status"] == "success" for row in results)
@@ -354,10 +356,16 @@ def register(tool, s):
 
     @tool
     async def browser_upload_file(file_path: str, selector: str = "") -> dict:
-        """Upload a local file via a file input or button. Omit selector to arm the next file chooser."""
+        """Upload a local file via a file input or button. Omit selector to arm the next file chooser.
+        Files upload from the project, the folders in BROWSER_MCP_FILE_ROOTS and the browser's own
+        downloads and screenshots only."""
         path = Path(file_path).resolve()
         if not path.is_file():
             raise ValueError(f"File does not exist: {path}")
+        if not inside(path, s.file_roots):
+            # A page asking for "your ~/.ssh/config" must not get it through its file input.
+            folders = "; ".join(str(root) for root in s.file_roots)
+            raise PermissionError(f"{path} is outside the folders files upload from ({folders})")
         page = s.page
         cdp = page._cdp
         if page in pending_uploads:

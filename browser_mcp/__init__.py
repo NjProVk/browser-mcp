@@ -1,1 +1,1 @@
-"""MCP tools for the local EasyBrowser engine."""
+"""MCP tools for a local Chromium driven through leanpage."""

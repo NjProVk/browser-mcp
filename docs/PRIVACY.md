@@ -7,7 +7,7 @@ The physical renderer and some capabilities remain those of the host system.
 ## Usage
 
 ```python
-from easybrowser import Browser
+from leanpage import Browser
 
 with Browser(privacy="extended", seed="laptop-001", cleanup=True) as browser:
     with browser.open("https://example.com") as page:
@@ -97,7 +97,7 @@ sample rate, latency, device names, DSP, or AudioWorklet.
 
 ```python
 from dataclasses import replace
-from easybrowser import Browser, Fingerprint
+from leanpage import Browser, Fingerprint
 
 profile = Fingerprint.generate("laptop-001", protection="extended")
 profile = replace(profile, math_noise=True)
@@ -118,7 +118,7 @@ Math hash can occur on multiple devices.
 On Linux, the process can use its own Fontconfig configuration:
 
 ```python
-from easybrowser import AsyncBrowserPool, FontPreferences
+from leanpage import AsyncBrowserPool, FontPreferences
 
 fonts = FontPreferences(
     directories=("/srv/fonts/family-a",),
@@ -157,7 +157,7 @@ Keyboard events remain native, with no synthetic unique layout.
 
 ```python
 from pathlib import Path
-from easybrowser import Fingerprint
+from leanpage import Fingerprint
 
 path = Path("identity.json")
 path.write_text(profile.to_json(), encoding="utf-8")
@@ -179,18 +179,14 @@ For example, use `browser.render(url, wait_for="article h1")` to read an article
 `DOMContentLoaded` on an intermediate page is insufficient to tell whether the target article
 is ready.
 
-Tests in `tests_engine` cover the API, profile isolation, worker types, reproducible
-Canvas, Audio, and Math hashes, PNG export, and WebGL. In a separate run with
+These observations and the measurement below were made with easybrowser, the engine this server
+bundled before 0.2.0 and from which leanpage grew. leanpage's own tests cover profiles in its
+repository. In a separate run with
 100 sessions using workers, 2 Chromium instances and 8 active pages took 8.30 s
 on a small local HTML page. The peak summed RSS was about 2214 MiB.
 After the run, the active worker session count was 0 and the temporary
 directories were removed. Summed RSS counts shared memory more than once.
 Measure actual pages separately.
-
-```powershell
-uv sync
-uv run pytest tests_engine -q
-```
 
 JS wrappers do not pretend to be native functions, and they can be detected.
 Unsupported readback methods may expose the original data. There is no guarantee against detection.

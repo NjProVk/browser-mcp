@@ -1,4 +1,4 @@
-"""Bounded, per-tab network capture over EasyBrowser's CDP connection."""
+"""Bounded, per-tab network capture over the browser's CDP connection."""
 
 import asyncio
 import base64

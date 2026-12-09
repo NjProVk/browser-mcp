@@ -24,14 +24,15 @@ PNG = base64.b64decode(
 
 
 @asynccontextmanager
-async def connected(data_dir):
+async def connected(data_dir, extra=None):
     # The environment an MCP client gives: the SDK's short default (no PROGRAMFILES on Windows)
-    # plus what the configuration sets, here the test's own import path.
+    # plus what the configuration sets, here the test's own import path and its project folder.
     own = {name: os.environ[name] for name in ("PYTHONPATH",) if name in os.environ}
     server = StdioServerParameters(
         command=sys.executable,
         args=[str(PROJECT / "server.py")],
-        env={**own, "BROWSER_MCP_DATA_DIR": str(data_dir), "PYTHONUTF8": "1"},
+        env={**own, "BROWSER_MCP_DATA_DIR": str(data_dir), "MCP_FILES_BASE_DIR": str(data_dir),
+             "PYTHONUTF8": "1", **(extra or {})},
         cwd=data_dir,
     )
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
@@ -279,9 +280,108 @@ async def test_frames_popups_history_and_dialogs(tmp_path, site):
         assert (await call(c, "browser_dialog_status"))["text"] == "Your answer?"
         await call(c, "browser_handle_alert", accept=True, text_to_send="approved")
         assert await js(c, "window.answer") == "approved"
+        # The tab's policy answers, not leanpage's own default (it would accept every dialog).
+        await call(c, "browser_set_dialog_policy", policy="dismiss")
+        assert await js(c, "confirm('Sure?')") is False
+        await call(c, "browser_set_dialog_policy", policy="accept")
+        assert await js(c, "confirm('Sure?')") is True
+        assert await js(c, "document.title") == "MCP fixture"
         await call(c, "browser_console_logs", action="start")
         await js(c, "console.log('fixture console')")
         logs = (await call(c, "browser_console_logs"))["logs"]
         assert any("fixture console" in row["text"] for row in logs)
     # This session deliberately ends at stdin EOF while the browser is still open.
     await wait_closed(pid)
+
+
+async def text_of(client, name, **kwargs):
+    reply = await asyncio.wait_for(client.call_tool(name, kwargs), timeout=40)
+    return reply.content[0].text if reply.content else ""
+
+
+
+
+async def test_local_files_outside_the_project_stay_out_of_reach(tmp_path):
+    """file:// opens only inside the project and the server's own folders, and a local page
+    cannot lead it elsewhere: not by link, frame, image, popup or download; uploads likewise."""
+    project, private, data = tmp_path / "project", tmp_path / "private", tmp_path / "data"
+    for folder in (project, private, data):
+        folder.mkdir()
+    (private / "secret.txt").write_text("TOP-SECRET-KEY", encoding="utf-8")
+    (private / "wallet.bin").write_bytes(b"\x00\x01\x02 wallet " * 64)
+    (private / "photo.png").write_bytes(PNG)
+    (project / "photo.png").write_bytes(PNG)
+    (project / "notes.txt").write_text("project notes", encoding="utf-8")
+    secret, wallet = (private / "secret.txt").as_uri(), (private / "wallet.bin").as_uri()
+    (project / "page.html").write_text(
+        f"<title>Local</title><h1>Project page</h1><iframe src='{secret}'></iframe>"
+        f"<img src=photo.png><img src='{(private / 'photo.png').as_uri()}'>"
+        f"<a id=link href='{secret}'>secret</a> <a id=popup target=_blank href='{secret}'>popup</a>"
+        f"<a id=wallet target=_blank href='{wallet}'>wallet</a><input id=up type=file>",
+        encoding="utf-8",
+    )
+    page = (project / "page.html").as_uri()
+    replies = {}
+    async with connected(data, {"MCP_FILES_BASE_DIR": str(project)}) as c:
+        await call(c, "browser_init", headless=True)
+        replies["outside"] = await text_of(c, "browser_navigate", url=secret)
+        replies["folder"] = await text_of(c, "browser_navigate", url=project.as_uri() + "/")
+        replies["page"] = await text_of(c, "browser_navigate", url=page)
+        replies["content"] = await text_of(c, "browser_get_page_content")
+        replies["images"] = await js(c, "[...document.images].map(image => image.naturalWidth)")
+        await text_of(c, "browser_click", selector="#link")
+        replies["after_link"] = await text_of(c, "browser_get_page_content")
+        await call(c, "browser_navigate", url=page)
+        # A popup is not filtered as it loads (the server has not attached it yet): it is
+        # closed before any tool reads a page, and one that would download a file copies
+        # nothing while a local page is open.
+        await text_of(c, "browser_click", selector="#popup")
+        await asyncio.sleep(1)
+        replies["context"] = await text_of(c, "browser_get_context")
+        replies["tabs"] = await text_of(c, "browser_list_tabs")
+        await text_of(c, "browser_click", selector="#wallet")
+        await asyncio.sleep(1.5)
+        replies["download"] = await text_of(c, "browser_download_file", selector="#wallet")
+        replies["upload_outside"] = await text_of(
+            c, "browser_upload_file", file_path=str(private / "secret.txt"), selector="#up"
+        )
+        replies["upload_project"] = await text_of(
+            c, "browser_upload_file", file_path=str(project / "notes.txt"), selector="#up"
+        )
+        await call(c, "browser_close")
+    assert "outside the folders local files open from" in replies["outside"]
+    assert "is a folder" in replies["folder"]
+    # The project's page opens; its frame and image from outside the project do not load.
+    assert json.loads(replies["page"])["title"] == "Local", replies["page"]
+    assert "Project page" in replies["content"]
+    assert replies["images"] == [1, 0]
+    for key in ("content", "after_link", "context", "tabs", "upload_outside"):
+        assert "TOP-SECRET-KEY" not in replies[key], key
+    assert "ERR_ACCESS_DENIED" in replies["after_link"], replies["after_link"]
+    assert json.loads(replies["tabs"])["total_tabs"] == 1, replies["tabs"]
+    assert "Downloads are off while a local (file://) page is open" in replies["download"]
+    assert "outside the folders files upload from" in replies["upload_outside"]
+    assert json.loads(replies["upload_project"])["status"] == "success"
+    downloads = data / "downloads"
+    assert not downloads.exists() or not any(downloads.iterdir())
+
+
+def test_file_addresses_are_checked_against_the_folders(tmp_path, monkeypatch):
+    from browser_mcp.session import Session
+
+    project, shared = tmp_path / "project", tmp_path / "shared"
+    (project / "docs").mkdir(parents=True)
+    shared.mkdir()
+    monkeypatch.setenv("BROWSER_MCP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MCP_FILES_BASE_DIR", str(project))
+    monkeypatch.setenv("BROWSER_MCP_FILE_ROOTS", os.pathsep.join([str(shared), ""]))
+    session = Session()
+    assert session.file_problem("https://example.com/") is None
+    assert session.file_problem((project / "page.html").as_uri()) is None
+    assert session.file_problem((shared / "page.html").as_uri()) is None
+    assert session.file_problem((session.download_dir / "report.pdf").as_uri()) is None
+    assert "is a folder" in session.file_problem((project / "docs").as_uri())
+    assert "outside" in session.file_problem((tmp_path / "other.html").as_uri())
+    # ".." is resolved before the check: it cannot climb out of the project.
+    assert "outside" in session.file_problem(project.as_uri() + "/docs/../../other.html")
+    assert session.file_problem("file:relative.html") is not None

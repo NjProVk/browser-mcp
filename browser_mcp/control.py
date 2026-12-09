@@ -38,7 +38,9 @@ def register(tool, s):
         ignore_extensions: str = "",
         network_idle_timeout: float = 3.0,
     ) -> dict:
-        """Navigate the active tab. Optionally start network capture before the first request."""
+        """Navigate the active tab. Optionally start network capture before the first request.
+        Local files (file://) open only from the project folder and the browser's own downloads
+        and screenshots; folders are not listed."""
         if use_network:
             s.traffic.start(
                 s.page,

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from easybrowser import JavaScriptError
+from leanpage import JavaScriptError
 
 from .locators import lookup
 

@@ -181,7 +181,11 @@ async def _download_click(s, selector):
         with contextlib.suppress(Exception):
             await cdp.send(
                 "Browser.setDownloadBehavior",
-                {"behavior": "allow", "downloadPath": str(folder), "eventsEnabled": True},
+                {
+                    "behavior": "allow" if s.downloads_allowed else "deny",
+                    "downloadPath": str(folder),
+                    "eventsEnabled": True,
+                },
                 timeout=2,
             )
 
@@ -262,6 +266,11 @@ def register(tool, s):
             return {"error": "Provide either selector or url"}
         if save_name:
             _filename(save_name)
+        if selector and not s.downloads_allowed:
+            # A control on a local page can point at any file on the computer.
+            raise PermissionError(
+                "Downloads are off while a local (file://) page is open; close it or download by url"
+            )
         s.download_dir.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(dir=s.download_dir) as temp:

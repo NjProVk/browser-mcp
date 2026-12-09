@@ -10,8 +10,8 @@ import pytest
 
 from browser_mcp import files, traffic
 from browser_mcp.session import Session
-from easybrowser import BrowserNotFoundError
-from easybrowser.chromium import find_browser
+from leanpage import BrowserNotFoundError
+from leanpage.chromium import find_browser
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ async def test_image_referer_and_html_login_response(settings_site):
 
 
 async def test_no_browser_path_is_built_in(tmp_path, monkeypatch):
-    """easybrowser finds Chrome, Edge or Chromium on the machine (or takes EASYBROWSER_EXECUTABLE)."""
+    """leanpage finds Chrome, Edge or Chromium on the machine (or takes LEANPAGE_EXECUTABLE)."""
     from browser_mcp import session as session_module
 
     made = []
@@ -176,7 +176,7 @@ def test_the_browser_is_found_without_the_program_files_variables(monkeypatch):
         find_browser()
     except BrowserNotFoundError as exc:
         pytest.skip(str(exc))
-    for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432", "EASYBROWSER_EXECUTABLE"):
+    for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432", "LEANPAGE_EXECUTABLE"):
         monkeypatch.delenv(name, raising=False)
     assert Path(find_browser()).is_file()
 

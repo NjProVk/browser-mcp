@@ -6,8 +6,9 @@ from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+from urllib.request import url2pathname
 
-from easybrowser import AsyncBrowser, BrowserClosedError
+from leanpage import AsyncBrowser, BrowserClosedError
 
 from .frames import Frames
 from .traffic import Traffic
@@ -125,6 +126,49 @@ class Tab:
         self.sessions.clear()
 
 
+def file_roots(*own):
+    """Folders whose files the browser may show (file://) and upload: the project its client
+    names in MCP_FILES_BASE_DIR, folders listed in BROWSER_MCP_FILE_ROOTS (separated as in PATH)
+    and its own downloads and screenshots. Anything else on the computer stays out of reach, as
+    it does for a client's own file tools that ask before touching a path outside the project."""
+    named = [os.getenv("MCP_FILES_BASE_DIR") or "",
+             *(os.getenv("BROWSER_MCP_FILE_ROOTS") or "").split(os.pathsep)]
+    roots = []
+    for value in (*named, *own):
+        value = str(value).strip()
+        if value:
+            with suppress(OSError, RuntimeError):
+                roots.append(Path(value).expanduser().resolve())
+    return roots
+
+
+def inside(path, roots):
+    target = os.path.normcase(str(path))
+    for root in roots:
+        base = os.path.normcase(str(root))
+        with suppress(ValueError):  # another drive
+            if os.path.commonpath([target, base]) == base:
+                return True
+    return False
+
+
+def local_path(url):
+    """The resolved path a file: URL names (links followed), or None when it names none."""
+    parts = urlsplit(url)
+    raw = parts.path
+    if parts.netloc and parts.netloc.lower() != "localhost":
+        if os.name != "nt":
+            return None
+        raw = "//" + parts.netloc + raw  # \\server\share\...
+    try:
+        path = url2pathname(raw)
+        if not os.path.isabs(path):
+            return None
+        return Path(path).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
 PRIVACY = {"standard": True, "on": True, "true": True, "1": True, "extended": "extended",
            "off": False, "false": False, "0": False}
 
@@ -149,6 +193,8 @@ class Session:
         root = Path(os.getenv("BROWSER_MCP_DATA_DIR") or Path(__file__).resolve().parents[1])
         self.download_dir = (root / "downloads").resolve()
         self.screenshot_dir = (root / "screenshots" / uuid.uuid4().hex).resolve()
+        self.file_roots = file_roots(self.download_dir, self.screenshot_dir)
+        self.downloads_allowed = True
 
     @property
     def tab(self):
@@ -194,11 +240,17 @@ class Session:
             extensions=extensions,
             privacy=privacy_setting(),
             block_resources=(),
-            # No executable: easybrowser takes EASYBROWSER_EXECUTABLE, or finds Chrome, Edge or
+            # Every file:// request of a page or a popup it attaches: a local page can link to,
+            # frame, embed or download any other file on the computer.
+            file_filter=lambda url: self.file_problem(url) is None,
+            # Each tab answers its dialogs (its policy, or browser_handle_alert), not leanpage.
+            dialogs=None,
+            # No executable: leanpage takes LEANPAGE_EXECUTABLE, or finds Chrome, Edge or
             # Chromium on Windows, macOS and Linux.
         )
         await self.close()
         self.browser = browser
+        self.downloads_allowed = True
         self.settings = dict(
             proxy_string=proxy_string,
             headless=headless,
@@ -310,8 +362,73 @@ class Session:
         if browser:
             await browser.close()
 
+    def file_problem(self, url):
+        """Why a page may not show this URL, or None: a local file outside file_roots, or a
+        folder (a listing names the files around it and links to the folder above)."""
+        if urlsplit(url).scheme != "file":
+            return None
+        path = local_path(url)
+        if path is None:
+            return f"{url} does not name a local file this server can check"
+        if not inside(path, self.file_roots):
+            folders = "; ".join(str(root) for root in self.file_roots)
+            return f"{path} is outside the folders local files open from ({folders})"
+        if path.is_dir():
+            return f"{path} is a folder: open a file in it (folder listings are not shown)"
+        return None
+
+    async def allow_downloads(self, allowed):
+        """Downloads are off while a local page is open: such a page can send a popup to any
+        file on the computer before this server attaches it (and its file_filter with it), and
+        a file the browser cannot show is copied into the downloads folder."""
+        if self.browser is None or allowed == self.downloads_allowed:
+            return
+        await self.browser._cdp.send(
+            "Browser.setDownloadBehavior",
+            {
+                "behavior": "allow" if allowed else "deny",
+                "downloadPath": str(self.download_dir),
+                "eventsEnabled": True,
+            },
+        )
+        self.downloads_allowed = allowed
+
+    async def check_files(self):
+        """Close what reached a local file outside file_roots on its own (a popup, a frame, a
+        page sent there by a script): navigate() checks only the addresses it is given."""
+        if self.browser is None or self.active not in self.tabs:
+            return
+        for target in await self.targets():
+            if target["targetId"] != self.active and self.file_problem(target["url"]):
+                with suppress(Exception):
+                    await self.browser._cdp.send(
+                        "Target.closeTarget", {"targetId": target["targetId"]}
+                    )
+        try:
+            nodes = [(await self.page.send("Page.getFrameTree"))["frameTree"]]
+        except Exception:
+            nodes = []  # the page closed itself: nothing of it can be read any more
+        problem = None
+        while nodes and problem is None:
+            node = nodes.pop()
+            problem = self.file_problem(node["frame"].get("url", ""))
+            nodes.extend(node.get("childFrames", ()))
+        if problem:
+            self.tab.frames.path = []
+            with suppress(Exception):
+                await self.page.send("Page.navigate", {"url": "about:blank"})
+        local = any(urlsplit(t["url"]).scheme == "file" for t in await self.targets())
+        await self.allow_downloads(not local)
+        if problem:
+            raise PermissionError(f"The page went to a local file it may not show, so it was closed: {problem}")
+
     async def navigate(self, url):
+        problem = self.file_problem(url)
+        if problem:
+            raise PermissionError(problem)
         self.tab.frames.path = []
+        if urlsplit(url).scheme == "file":
+            await self.allow_downloads(False)
         await self.page.goto(url, wait_until=self.wait_until, allow_file=True)
 
     async def evaluate(self, expression):

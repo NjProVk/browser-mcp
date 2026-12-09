@@ -5,6 +5,7 @@ from browser_mcp.session import Session
 
 async def test_browser_crash_recovers_with_same_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("BROWSER_MCP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MCP_FILES_BASE_DIR", str(tmp_path))  # The fixture page's project.
     session = Session()
     fixture = tmp_path / "page.html"
     fixture.write_text("<title>Local fixture</title>", encoding="utf-8")

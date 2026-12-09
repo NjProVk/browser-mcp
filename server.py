@@ -62,6 +62,10 @@ def create_server(host="127.0.0.1", port=8000):
                     event = session.active_dialog
                     if event.is_set():
                         raise ValueError("A dialog is open. Use browser_handle_alert to continue.")
+                    # A page can reach a local file on its own (a popup, a frame, a script), which
+                    # navigate() never sees: checked before the tool reads anything, and again
+                    # before its answer goes out.
+                    await session.check_files()
                     # A synchronous prompt pauses even Runtime.evaluate and mouse release.
                     # Yield control to the client so it can inspect and answer the dialog.
                     command = asyncio.create_task(function(*args, **kwargs))
@@ -69,7 +73,9 @@ def create_server(host="127.0.0.1", port=8000):
                     try:
                         await asyncio.wait((command, opened), return_when=asyncio.FIRST_COMPLETED)
                         if command.done():
-                            return await command
+                            result = await command
+                            await session.check_files()
+                            return result
                         return {
                             "status": "dialog",
                             "message": "Use browser_handle_alert to continue.",
