@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **leanpage 0.8.** The server needs `leanpage[full,pdf]` 0.8.0 or later (below 0.9); html2text is
   no longer a dependency, and pypdfium2 comes with the `pdf` extra.
