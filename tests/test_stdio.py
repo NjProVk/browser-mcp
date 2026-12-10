@@ -44,10 +44,20 @@ async def connected(data_dir, extra=None):
 async def test_the_server_lists_its_tools(tmp_path):
     async with connected(tmp_path) as client:
         tools = {tool.name: tool.inputSchema for tool in (await client.list_tools()).tools}
-    assert len(tools) == 41
-    assert {"browser_init", "browser_navigate", "browser_click", "browser_type",
-            "get_page_screenshot", "browser_close"} <= tools.keys()
+    assert sorted(tools) == sorted(TOOLS)
     assert all(schema.get("type") == "object" for schema in tools.values())
+
+
+# Every tool the server has. A name that goes or comes is a change for every client.
+TOOLS = """browser_init browser_close browser_navigate browser_page_history browser_tabs
+browser_frames browser_get_page_info browser_execute_js browser_dialog browser_console_logs
+browser_click browser_type browser_press_key browser_fill_form browser_hover browser_scroll
+browser_wait_for browser_upload_file browser_drag_and_drop browser_interact_shadow_dom
+browser_outline browser_find_elements browser_get_page_content browser_fetch_page
+browser_extract_data browser_get_page_data get_page_screenshot browser_storage
+browser_network browser_route_requests browser_save browser_list_downloads
+browser_list_site_urls browser_crawl_site browser_check_changes browser_storage_state
+browser_emulate""".split()
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -132,26 +142,27 @@ async def test_interactions_storage_and_files(tmp_path, site):
         init = await call(c, "browser_init", headless=True)
         nav = await call(c, "browser_navigate", url=site + "/", use_network=True)
         assert nav["title"] == "MCP fixture"
-        network = await call(c, "browser_network_list", wait=0)
+        network = await call(c, "browser_network", wait=0)
         req = next(
             row for row in network["requests"] if row["url"].endswith("/sample.json")
         )
         detail = await call(
-            c, "browser_network_get", request_id=req["id"], include_headers=True
+            c, "browser_network", action="get", request_id=req["id"], include_headers=True
         )
         assert json.loads(detail["body"]) == {"message": "captured"}
         assert "response_headers" in detail
-        await call(c, "browser_network_clear")
-        assert not (await call(c, "browser_network_list", wait=0))["requests"]
-        scan = await call(c, "browser_get_interactive_elements")
+        await call(c, "browser_network", action="clear")
+        assert not (await call(c, "browser_network", wait=0))["requests"]
+        scan = await call(c, "browser_find_elements")
+        assert scan["element_type"] == "interactive"
         selector = next(
-            row["selector"]
-            for row in scan["interactive_elements"]
-            if row["label"] == "Search here"
+            row["selector"] for row in scan["elements"] if row["label"] == "Search here"
         )
+        labelled = await call(c, "browser_find_elements", label_regex="search here")
+        assert [row["selector"] for row in labelled["elements"]] == [selector]
         await call(c, "browser_type", selector=selector, text="one")
         await call(c, "browser_type", selector=selector, text="two", clear=False)
-        await call(c, "browser_get_interactive_elements", url=site + "/")
+        await call(c, "browser_find_elements", url=site + "/")
         assert await js(c, "q.value") == "onetwo"
         await call(c, "browser_press_key", key_name="Ctrl+A")
         await call(c, "browser_press_key", key_name="Backspace")
@@ -167,21 +178,27 @@ async def test_interactions_storage_and_files(tmp_path, site):
         )
         assert result["successful"] == 3
         assert await js(c, "[q.value,check.checked,pick.value]") == ["form", True, "b"]
-        assert (await call(c, "browser_select_option", selector="#pick", index=1))[
-            "value"
-        ] == "a"
-        await call(c, "browser_hover", selector="#increment")
-        await call(
-            c,
-            "browser_click_coordinates",
-            selector="#increment",
-            offset_x=4,
-            offset_y=4,
+        # A select is also chosen by its 1-based index.
+        first = await call(
+            c, "browser_fill_form", fields=[{"selector": "#pick", "type": "select", "index": 1}]
         )
+        assert first["results"][0]["value"] == "a" and await js(c, "pick.value") == "a"
+        await call(c, "browser_hover", selector="#increment")
+        # A click at an offset from the element's corner, then one at viewport coordinates.
+        offset = await call(c, "browser_click", selector="#increment", offset_x=4, offset_y=4)
+        assert offset["clicked_element"] == "#increment" and offset["button"] == "left"
         assert await js(c, "[increment.dataset.hover, increment.dataset.count]") == [
             "yes",
             "1",
         ]
+        left, top = await js(
+            c, "(r => [Math.round(r.left) + 5, Math.round(r.top) + 5])"
+               "(increment.getBoundingClientRect())"
+        )
+        point = await call(c, "browser_click", x=left, y=top)
+        assert point["clicked_absolute_coordinates"] == {"x": left, "y": top}
+        assert await js(c, "increment.dataset.count") == "2"
+        assert "selector, or both x and y" in json.loads(await text_of(c, "browser_click"))["error"]
         await call(
             c, "browser_drag_and_drop", source_selector="#drag", target_selector="#drop"
         )
@@ -203,15 +220,18 @@ async def test_interactions_storage_and_files(tmp_path, site):
         await call(c, "browser_upload_file", selector="#file", file_path=str(upload))
         assert await js(c, "file.files[0].name") == "upload.txt"
         info = await call(c, "browser_get_page_info")
-        assert info["url"] == site + "/"
+        assert info["url"] == info["top_url"] == site + "/" and info["frame_path"] == []
+        assert info["title"] == "MCP fixture" and info["tab_id"]
         for kind in ("local", "session", "cookies"):
             await call(
-                c, "browser_set_storage", storage_type=kind, key="sample", value="kept"
+                c, "browser_storage", action="set", storage_type=kind, key="sample", value="kept"
             )
-            read = await call(c, "browser_get_storage", storage_type=kind)
+            read = await call(c, "browser_storage", storage_type=kind)
             assert read["data"]["sample"] == "kept"
+            one = await call(c, "browser_storage", storage_type=kind, key="sample")
+            assert one["data"] == "kept"
         links = await call(
-            c, "extract_specific_elements", element_type="links", label_regex="popup"
+            c, "browser_find_elements", element_type="links", label_regex="popup"
         )
         assert (
             links["count"] == 1 and links["elements"][0]["href"] == site + "/next.html"
@@ -225,13 +245,12 @@ async def test_interactions_storage_and_files(tmp_path, site):
         full = await call(c, "get_page_screenshot", full_page=True)
         png = Path(full["file_path"]).read_bytes()
         assert png.startswith(PNG[:8]) and struct.unpack(">I", png[20:24])[0] > 1800
-        download = await call(
-            c, "browser_download_file", selector="#download", save_name="saved.txt"
-        )
+        download = await call(c, "browser_save", selector="#download", save_name="saved.txt")
         assert Path(download["file_path"]).read_bytes() == b"file bytes"
         image = await call(
             c,
-            "browser_save_image",
+            "browser_save",
+            what="image",
             selector="#photo",
             quality="original",
             save_name="saved.png",
@@ -247,12 +266,12 @@ async def test_frames_popups_history_and_dialogs(tmp_path, site):
     async with connected(tmp_path) as c:
         pid = (await call(c, "browser_init", headless=True))["pid"]
         await call(c, "browser_navigate", url=site + "/")
-        root = (await call(c, "browser_list_tabs"))["current_tab_id"]
-        frames = (await call(c, "browser_list_frames"))["frames"]
+        root = (await call(c, "browser_tabs"))["current_tab_id"]
+        frames = (await call(c, "browser_frames"))["frames"]
         inner = next(row for row in frames if row.get("id") == "inner")
         assert inner["cross_origin"] and len(inner["path"]) == 2
-        await call(c, "browser_switch_frame", frame_path=inner["path"])
-        assert (await call(c, "browser_get_context"))["url"].endswith("/inner.html")
+        await call(c, "browser_frames", action="switch", frame_path=inner["path"])
+        assert (await call(c, "browser_get_page_info"))["url"].endswith("/inner.html")
         await call(c, "browser_click", selector="#child")
         assert await js(c, "child.textContent") == "Clicked"
         frame_shot = await call(c, "get_page_screenshot")
@@ -260,30 +279,38 @@ async def test_frames_popups_history_and_dialogs(tmp_path, site):
             0
         ]
         assert width == await js(c, "innerWidth")
-        new = await call(c, "browser_new_tab", url=site + "/next.html")
-        await call(c, "browser_switch_tab", tab_id=root)
-        assert (await call(c, "browser_get_context"))["frame_path"] == inner["path"]
-        await call(c, "browser_switch_frame", frame_selector="parent")
+        new = await call(c, "browser_tabs", action="new", url=site + "/next.html")
+        await call(c, "browser_tabs", action="switch", tab_id=root)
+        assert (await call(c, "browser_get_page_info"))["frame_path"] == inner["path"]
+        await call(c, "browser_frames", action="switch", frame_selector="parent")
         assert await js(c, "document.title") == "Outer"
-        scan = await call(c, "browser_get_interactive_elements", url=site + "/")
+        scan = await call(c, "browser_find_elements", url=site + "/")
         assert scan["context"]["frame_path"] == [] and scan["title"] == "MCP fixture"
         popup = await call(c, "browser_click", selector="#popup", open_new_tab=True)
         assert popup["new_tab_id"] not in (root, new["tab_id"])
-        assert len((await call(c, "browser_list_tabs"))["tabs"]) == 3
-        await call(c, "browser_close_tab")
-        await call(c, "browser_switch_tab", tab_id=root)
+        assert len((await call(c, "browser_tabs"))["tabs"]) == 3
+        await call(c, "browser_tabs", action="close")
+        await call(c, "browser_tabs", action="switch", tab_id=root)
+        assert "needs tab_id" in json.loads(await text_of(c, "browser_tabs", action="switch"))["error"]
         await call(c, "browser_navigate", url=site + "/next.html")
         await call(c, "browser_page_history", action="back")
         assert await js(c, "document.title") == "MCP fixture"
-        await call(c, "browser_set_dialog_policy", policy="manual")
+        await call(c, "browser_dialog", action="policy", policy="manual")
         await call(c, "browser_click", selector="#ask")
-        assert (await call(c, "browser_dialog_status"))["text"] == "Your answer?"
-        await call(c, "browser_handle_alert", accept=True, text_to_send="approved")
+        assert (await call(c, "browser_dialog"))["text"] == "Your answer?"
+        # While it is open the tabs can be looked at, and a page tool says what to do.
+        assert (await call(c, "browser_tabs"))["current_tab_id"] == root
+        assert "Use browser_dialog" in await text_of(c, "browser_get_page_info")
+        await call(c, "browser_dialog", action="accept", text="approved")
         assert await js(c, "window.answer") == "approved"
+        await call(c, "browser_click", selector="#ask")
+        assert (await call(c, "browser_dialog", action="dismiss"))["action_taken"] == "dismissed"
+        assert await js(c, "window.answer === null") is True  # a dismissed prompt gives null
+        assert (await call(c, "browser_dialog", action="accept", timeout=0.2))["status"] == "info"
         # The tab's policy answers, not leanpage's own default (it would accept every dialog).
-        await call(c, "browser_set_dialog_policy", policy="dismiss")
+        await call(c, "browser_dialog", action="policy", policy="dismiss")
         assert await js(c, "confirm('Sure?')") is False
-        await call(c, "browser_set_dialog_policy", policy="accept")
+        await call(c, "browser_dialog", action="policy", policy="accept")
         assert await js(c, "confirm('Sure?')") is True
         assert await js(c, "document.title") == "MCP fixture"
         await call(c, "browser_console_logs", action="start")
@@ -337,11 +364,11 @@ async def test_local_files_outside_the_project_stay_out_of_reach(tmp_path):
         # nothing while a local page is open.
         await text_of(c, "browser_click", selector="#popup")
         await asyncio.sleep(1)
-        replies["context"] = await text_of(c, "browser_get_context")
-        replies["tabs"] = await text_of(c, "browser_list_tabs")
+        replies["context"] = await text_of(c, "browser_get_page_info")
+        replies["tabs"] = await text_of(c, "browser_tabs")
         await text_of(c, "browser_click", selector="#wallet")
         await asyncio.sleep(1.5)
-        replies["download"] = await text_of(c, "browser_download_file", selector="#wallet")
+        replies["download"] = await text_of(c, "browser_save", selector="#wallet")
         replies["upload_outside"] = await text_of(
             c, "browser_upload_file", file_path=str(private / "secret.txt"), selector="#up"
         )

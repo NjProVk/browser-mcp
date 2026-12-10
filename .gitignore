@@ -10,3 +10,6 @@ downloads/
 screenshots/
 output/
 .env
+states/
+watch.json
+watch.json.tmp

@@ -1,4 +1,4 @@
-"""Browser-initiated downloads, direct transfers, and image captures."""
+"""Browser-initiated downloads, direct transfers, image captures and pages as PDF."""
 
 import asyncio
 import base64
@@ -257,11 +257,8 @@ def _image_name(basename, extension):
 
 
 def register(tool, s):
-    @tool
-    async def browser_download_file(
-        selector: str = "", url: str = "", save_name: str = "", timeout: float = 30.0
-    ) -> dict:
-        """Download by clicking a control or fetching a URL into the downloads directory."""
+    async def download(selector, url, save_name, timeout):
+        """A file, by clicking a control or fetching a URL."""
         if not selector and not url:
             return {"error": "Provide either selector or url"}
         if save_name:
@@ -285,11 +282,8 @@ def register(tool, s):
         except TimeoutError:
             return {"status": "timeout", "message": f"Download did not complete within {timeout}s"}
 
-    @tool
-    async def browser_save_image(
-        selector: str = "", url: str = "", save_name: str = "", quality: str = "original"
-    ) -> dict:
-        """Save original image bytes or a PNG of the rendered element or image URL."""
+    async def save_image(selector, url, save_name, quality):
+        """An image's original bytes, or a PNG of the rendered element or image URL."""
         if not selector and not url:
             return {"error": "Provide either selector or url"}
         if quality not in {"original", "rendered"}:
@@ -332,6 +326,43 @@ def register(tool, s):
             return _publish(source, s.download_dir, _image_name(basename, "png")) | {
                 "method": method
             }
+
+    async def save_pdf(save_name, paper, landscape):
+        """The active tab's page, as the browser prints it."""
+        name = _filename(save_name or f"page_{uuid.uuid4().hex[:8]}")
+        if not name.lower().endswith(".pdf"):
+            name += ".pdf"
+        options = {"landscape": landscape} | ({"format": paper} if paper else {})
+        s.download_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=s.download_dir) as temp:
+            source = Path(temp) / "page.pdf"
+            await s.page.pdf(source, **options)
+            return _publish(source, s.download_dir, name) | {
+                "url": await s.page.evaluate("location.href")
+            }
+
+    @tool
+    async def browser_save(
+        what: str = "file",
+        selector: str = "",
+        url: str = "",
+        save_name: str = "",
+        timeout: float = 30.0,
+        quality: str = "original",
+        paper: str = "A4",
+        landscape: bool = False,
+    ) -> dict:
+        """Save into the downloads directory. what=file: download by clicking selector or
+        fetching url, within timeout seconds. image: its original bytes, or quality=rendered
+        for a PNG of the element or image URL. pdf: the tab's page as printed (paper: A4,
+        Letter and the like, empty for the page's own size; landscape)."""
+        if what == "file":
+            return await download(selector, url, save_name, timeout)
+        if what == "image":
+            return await save_image(selector, url, save_name, quality)
+        if what == "pdf":
+            return await save_pdf(save_name, paper, landscape)
+        raise ValueError("what must be file, image or pdf")
 
     @tool
     async def browser_list_downloads() -> dict:

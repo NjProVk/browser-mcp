@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -123,12 +124,12 @@ async def test_capture_and_read_body_inside_cross_site_frame(settings_site):
         await session.navigate(settings_site[0] + "frame-host")
         await session.tab.frames.switch("#child", None)
         assert await session.frame_session() != session.page.session_id
-        await tools["browser_network_list"](single_domain=True, wait=0)
+        await tools["browser_network"](single_domain=True, wait=0)
         await session.evaluate("fetch('/large.json').then(r=>r.text()).then(t=>t.length)")
-        listing = await tools["browser_network_list"]()
+        listing = await tools["browser_network"]()
         assert "localhost" in listing["current_url"]
         row = next(row for row in listing["requests"] if row["url"].endswith("/large.json"))
-        result = await tools["browser_network_get"](row["id"], max_chars=40)
+        result = await tools["browser_network"]("get", row["id"], max_chars=40)
         assert result["http_status"] == 200 and result["truncated"] and '"test"' in result["body"]
     finally:
         await session.close()
@@ -138,7 +139,7 @@ async def test_image_referer_and_html_login_response(settings_site):
     session = Session()
     tools = {}
     files.register(lambda f: tools.setdefault(f.__name__, f), session)
-    save = tools["browser_save_image"]
+    save = partial(tools["browser_save"], "image")
     try:
         await session.initialize(headless=True)
         await session.navigate(settings_site[0] + "images")

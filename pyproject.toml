@@ -6,8 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "leanpage[full]>=0.4.1,<0.5",
-  "html2text>=2024.2.26",
+  "leanpage[full,pdf]>=0.8.0,<0.9",
   "mcp>=1.26,<2",
 ]
 

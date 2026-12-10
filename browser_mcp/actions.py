@@ -156,10 +156,20 @@ _STATE = """el => {
 
 
 def register(tool, s):
+    async def move_to(x, y):
+        if s.page.humanize:  # browser_init(humanize=true): along a person's path
+            await s.page.mouse_move(x, y)
+        else:
+            await _mouse(s.page, "mouseMoved", x, y)
+
     async def click_at(x, y, button="left"):
         if button not in ("left", "right", "middle"):
             raise ValueError("button must be left, right or middle")
-        await _mouse(s.page, "mouseMoved", x, y)
+        await move_to(x, y)
+        if s.page.humanize:  # the button stays down for a moment
+            await s.page.mouse_down(button=button)
+            await s.page.mouse_up(button=button)
+            return
         await _mouse(s.page, "mousePressed", x, y, button=button, clickCount=1)
         await _mouse(s.page, "mouseReleased", x, y, button=button, clickCount=1)
 
@@ -173,7 +183,9 @@ def register(tool, s):
 
     async def type_into(selector, text, clear, enter):
         await s.element(selector, _PREPARE_INPUT, clear)
-        if text:
+        if text and s.page.humanize:  # key by key, with uneven pauses
+            await s.page.type(None, text)
+        elif text:
             await s.page.send("Input.insertText", {"text": text})
         elif clear:
             await _press(s.page, "Backspace")
@@ -181,12 +193,52 @@ def register(tool, s):
             await _press(s.page, "Enter")
 
     @tool
-    async def browser_click(selector: str, open_new_tab: bool = False) -> dict:
-        """Click a CSS or XPath target. Optionally wait for and select its popup tab."""
+    async def browser_click(
+        selector: str = "",
+        x: int | None = None,
+        y: int | None = None,
+        offset_x: int | None = None,
+        offset_y: int | None = None,
+        button: str = "left",
+        open_new_tab: bool = False,
+    ) -> dict:
+        """Click an element (selector), a point offset_x, offset_y from its top-left corner,
+        or viewport coordinates x, y. button: left, right or middle. open_new_tab waits for
+        the tab the click opens and selects it."""
+        if button not in ("left", "right", "middle"):
+            raise ValueError("button must be left, right or middle")
+        placed = offset_x is not None or offset_y is not None
+        if selector and not placed and button == "left":
+            result = {"clicked": selector}
+
+            async def act():
+                await click(selector)
+        elif selector:
+            result = {"clicked_element": selector, "offset": {"x": offset_x, "y": offset_y},
+                      "button": button}
+
+            async def act():
+                px, py = await s.point(selector)
+                if placed:
+                    dx, dy = await s.frame_offset()
+                    left, top = await s.element(
+                        selector, "el => {const r=el.getBoundingClientRect(); return [r.left,r.top]}"
+                    )
+                    px = px if offset_x is None else dx + left + offset_x
+                    py = py if offset_y is None else dy + top + offset_y
+                await click_at(px, py, button)
+        elif x is not None and y is not None:
+            result = {"clicked_absolute_coordinates": {"x": x, "y": y}, "button": button}
+
+            async def act():
+                dx, dy = await s.frame_offset()
+                await click_at(dx + x, dy + y, button)
+        else:
+            raise ValueError("Give a selector, or both x and y")
         if open_new_tab:
-            return await s.popup_after(lambda: click(selector))
-        await click(selector)
-        return {"status": "success", "clicked": selector}
+            return await s.popup_after(act)
+        await act()
+        return {"status": "success", **result}
 
     @tool
     async def browser_type(
@@ -195,19 +247,6 @@ def register(tool, s):
         """Replace or append text in an editable field, optionally pressing Enter."""
         await type_into(selector, text, clear, press_enter)
         return {"status": "success", "typed": text, "selector": selector}
-
-    @tool
-    async def browser_select_option(
-        selector: str, value: str | None = None, text: str | None = None, index: int | None = None
-    ) -> dict:
-        """Select exactly one native option by value, label text or 1-based index."""
-        choices = [
-            (k, v) for k, v in (("value", value), ("text", text), ("index", index)) if v is not None
-        ]
-        if len(choices) != 1 or (index is not None and index < 1):
-            raise ValueError("Provide exactly one of value, text or a 1-based index")
-        selected = await s.element(selector, _SELECT, *choices[0])
-        return {"status": "success", "selector": selector, "value": selected}
 
     @tool
     async def browser_press_key(key_name: str) -> dict:
@@ -219,7 +258,9 @@ def register(tool, s):
     async def browser_fill_form(
         fields: list, clear: bool = True, press_enter_on_last: bool = False
     ) -> dict:
-        """Fill a list of {selector, value, type?, clear?, press_enter?} fields; report each outcome."""
+        """Fill a list of {selector, value, type?, clear?, press_enter?} fields and report
+        each outcome. type: text (default); checkbox (value true or false); select (value is
+        the option's label or value, or give index, 1-based, instead)."""
         if not fields:
             raise ValueError("fields must be a non-empty list")
         results = []
@@ -235,7 +276,10 @@ def register(tool, s):
                     )
                     await type_into(selector, value, field.get("clear", clear), enter)
                 elif kind == "select":
-                    await s.element(selector, _SELECT, "text_or_value", value)
+                    if field.get("index") is not None:
+                        value = await s.element(selector, _SELECT, "index", int(field["index"]))
+                    else:
+                        await s.element(selector, _SELECT, "text_or_value", value)
                 elif kind == "checkbox":
                     state = await s.element(
                         selector,
@@ -266,7 +310,7 @@ def register(tool, s):
     @tool
     async def browser_hover(selector: str) -> dict:
         """Move the mouse over the center of an element in the selected frame."""
-        await _mouse(s.page, "mouseMoved", *await s.point(selector))
+        await move_to(*await s.point(selector))
         return {"status": "success", "hovered": selector}
 
     @tool
@@ -324,32 +368,6 @@ def register(tool, s):
                 }
             await asyncio.sleep(min(0.075, remaining))
 
-    @tool
-    async def browser_click_coordinates(
-        x: int = 0,
-        y: int = 0,
-        selector: str = "",
-        offset_x: int | None = None,
-        offset_y: int | None = None,
-        button: str = "left",
-    ) -> dict:
-        """Click viewport coordinates or click relative to an element's top-left corner."""
-        if selector:
-            cx, cy = await s.point(selector)
-            dx, dy = await s.frame_offset()
-            left, top = await s.element(
-                selector, "el => {const r=el.getBoundingClientRect(); return [r.left,r.top]}"
-            )
-            x = cx if offset_x is None else dx + left + offset_x
-            y = cy if offset_y is None else dy + top + offset_y
-            result = {"clicked_element": selector, "offset": {"x": offset_x, "y": offset_y}}
-        else:
-            result = {"clicked_absolute_coordinates": {"x": x, "y": y}}
-            dx, dy = await s.frame_offset()
-            x, y = dx + x, dy + y
-        await click_at(x, y, button)
-        return {"status": "success", **result, "button": button}
-
     # A selector-less upload arms the next file chooser on this tab. Keep only
     # one pending listener, cancel it on replacement and release it on tab close.
     pending_uploads = WeakKeyDictionary()
@@ -366,6 +384,8 @@ def register(tool, s):
             # A page asking for "your ~/.ssh/config" must not get it through its file input.
             folders = "; ".join(str(root) for root in s.file_roots)
             raise PermissionError(f"{path} is outside the folders files upload from ({folders})")
+        if inside(path, [s.state_dir]):
+            raise PermissionError(f"{path} is a file of saved sign-ins: it is not uploaded")
         page = s.page
         cdp = page._cdp
         if page in pending_uploads:

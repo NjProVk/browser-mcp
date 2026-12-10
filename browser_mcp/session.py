@@ -10,6 +10,7 @@ from urllib.request import url2pathname
 
 from leanpage import AsyncBrowser, BrowserClosedError
 
+from . import reading
 from .frames import Frames
 from .traffic import Traffic
 
@@ -44,6 +45,8 @@ class Tab:
         self.logs = deque(maxlen=1000)
         self.logging = False
         self.sessions = {}
+        self.routes = {}  # browser_route_requests: pattern -> what happens to its requests
+        self.emulation = {}  # browser_emulate: the device and place this tab pretends
 
     async def watch(self, sid):
         self.sessions[sid] = []
@@ -169,6 +172,17 @@ def local_path(url):
         return None
 
 
+# browser_init's load modes: when a page counts as loaded. settled: the HTML is parsed and then
+# nothing in the document changed for half a second, for pages a script builds.
+LOAD_MODES = {"normal": "load", "eager": "domcontentloaded", "none": "commit",
+              "settled": "settled"}
+
+
+def url_filters(text):
+    """browser_init's load_filter: comma-separated URL patterns the browser never requests."""
+    return [p.strip() for p in text.split(",") if p.strip()]
+
+
 PRIVACY = {"standard": True, "on": True, "true": True, "1": True, "extended": "extended",
            "off": False, "false": False, "0": False}
 
@@ -194,7 +208,13 @@ class Session:
         self.download_dir = (root / "downloads").resolve()
         self.screenshot_dir = (root / "screenshots" / uuid.uuid4().hex).resolve()
         self.file_roots = file_roots(self.download_dir, self.screenshot_dir)
+        # Sign-ins saved by browser_storage_state: cookies and local storage, as good as
+        # passwords. No page may show them and no form may upload them.
+        self.state_dir = (root / "states").resolve()
+        # What browser_check_changes remembers of the pages it has looked at.
+        self.watch_file = (root / "watch.json").resolve()
         self.downloads_allowed = True
+        self.reader = None  # leanpage's AsyncSession for browser_fetch_page, made on first use
 
     @property
     def tab(self):
@@ -207,6 +227,11 @@ class Session:
     @property
     def frame_path(self):
         return self.tab.frames.path
+
+    def context(self):
+        """The browser context's id, as the protocol commands about permissions take it."""
+        context = self.browser.context_id
+        return {"browserContextId": context} if context else {}
 
     def _dialog_changed(self):
         tab = self.tabs.get(self.active)
@@ -223,10 +248,10 @@ class Session:
         extensions_paths="",
         load_mode="normal",
         load_filter="",
+        humanize=False,
     ):
-        modes = {"normal": "load", "eager": "domcontentloaded", "none": "commit"}
-        if load_mode not in modes:
-            raise ValueError("load_mode must be normal, eager or none")
+        if load_mode not in LOAD_MODES:
+            raise ValueError("load_mode must be normal, eager, settled or none")
         extensions = [
             Path(p.strip()).expanduser().resolve() for p in extensions_paths.split(",") if p.strip()
         ]
@@ -243,8 +268,10 @@ class Session:
             # Every file:// request of a page or a popup it attaches: a local page can link to,
             # frame, embed or download any other file on the computer.
             file_filter=lambda url: self.file_problem(url) is None,
-            # Each tab answers its dialogs (its policy, or browser_handle_alert), not leanpage.
+            # Each tab answers its dialogs (its policy, or browser_dialog), not leanpage.
             dialogs=None,
+            # The mouse travels to what it clicks and keys have a rhythm, as a person's do.
+            humanize=bool(humanize),
             # No executable: leanpage takes LEANPAGE_EXECUTABLE, or finds Chrome, Edge or
             # Chromium on Windows, macOS and Linux.
         )
@@ -258,9 +285,10 @@ class Session:
             extensions_paths=extensions_paths,
             load_mode=load_mode,
             load_filter=load_filter,
+            humanize=bool(humanize),
         )
-        self.wait_until = modes[load_mode]
-        self.filters = [p.strip() for p in load_filter.split(",") if p.strip()]
+        self.wait_until = LOAD_MODES[load_mode]
+        self.filters = url_filters(load_filter)
         try:
             self.download_dir.mkdir(exist_ok=True, parents=True)
             self.screenshot_dir.mkdir(exist_ok=True, parents=True)
@@ -288,6 +316,7 @@ class Session:
             "headless": headless,
             "proxy": bool(proxy_string),
             "load_mode": load_mode,
+            "humanize": bool(humanize),
         }
 
     async def ensure(self):
@@ -351,8 +380,27 @@ class Session:
                         }
                 await asyncio.sleep(0.05)
 
+    def fetcher(self):
+        """The leanpage session browser_fetch_page reads addresses with, made with the live
+        browser's settings (browser_init's, or the defaults before it)."""
+        if self.reader is None:
+            settings = self.settings
+            self.reader = reading.session_for(
+                proxy=proxy_url(settings.get("proxy_string", "")),
+                timeout=settings.get("timeout", 15),
+                wait_until=LOAD_MODES[settings.get("load_mode", "normal")],
+                filters=url_filters(settings.get("load_filter", "")),
+                privacy=privacy_setting(),
+                humanize=settings.get("humanize", False),
+            )
+        return self.reader
+
     async def close(self):
         self.traffic.reset()
+        reader, self.reader = self.reader, None
+        if reader is not None:
+            with suppress(Exception):
+                await reader.close()
         for tab in self.tabs.values():
             tab.dispose()
         self.tabs.clear()
@@ -370,6 +418,8 @@ class Session:
         path = local_path(url)
         if path is None:
             return f"{url} does not name a local file this server can check"
+        if inside(path, [self.state_dir]):
+            return f"{path} is in the folder of saved sign-ins, which no page may show"
         if not inside(path, self.file_roots):
             folders = "; ".join(str(root) for root in self.file_roots)
             return f"{path} is outside the folders local files open from ({folders})"
@@ -431,8 +481,8 @@ class Session:
             await self.allow_downloads(False)
         await self.page.goto(url, wait_until=self.wait_until, allow_file=True)
 
-    async def evaluate(self, expression):
-        return await self.tab.frames.evaluate(expression)
+    async def evaluate(self, expression, private=False):
+        return await self.tab.frames.evaluate(expression, private)
 
     async def info(self):
         return await self.evaluate("({url:location.href,title:document.title})")

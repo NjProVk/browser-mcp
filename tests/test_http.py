@@ -41,7 +41,7 @@ async def test_http_sessions_own_their_browser(tmp_path, monkeypatch):
                 while not server.started:
                     await asyncio.sleep(0.02)
             async with client(url) as a:
-                assert len((await a.list_tools()).tools) == 41
+                assert len((await a.list_tools()).tools) == 37
                 pid = (await call(a, "browser_init", {"headless": True}))["pid"]
                 await call(a, "browser_navigate", {"url": "data:text/html,<title>A</title>"})
                 async with client(url) as b:

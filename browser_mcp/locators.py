@@ -1,7 +1,15 @@
-"""Turn CSS, XPath and DrissionPage's string locators into a frame-local DOM lookup."""
+"""Turn CSS, XPath and DrissionPage's string locators into a frame-local DOM lookup; refs of
+browser_outline (@e3) and ARIA role selectors go through leanpage's own lookups."""
 
 import json
 import re
+
+from leanpage import locators as lean
+
+
+class Private(str):
+    """A lookup that runs in the server's own JavaScript world of the document: the refs of
+    browser_outline live there, where the page's scripts can neither see nor change them."""
 
 
 def _literal(text):
@@ -87,6 +95,10 @@ def lookup(selector, frame=False):
     if not isinstance(selector, str) or not selector.strip():
         raise ValueError("An element selector is required")
     selector = selector.strip()
+    if lean.is_ref(selector):  # @e3, from the latest browser_outline of this document
+        return Private(lean.query(selector))
+    if selector.startswith("role="):  # role=button[name="Save"]: ARIA role, accessible name
+        return lean.query(selector)
     prefix = re.match(r"^(xpath|x|css|c|tag|t|text|tx)([:=^$])(.*)$", selector, re.DOTALL)
     if prefix:
         mode, operator, body = prefix.groups()

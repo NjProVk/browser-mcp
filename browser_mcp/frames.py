@@ -7,7 +7,11 @@ from urllib.parse import urlsplit
 
 from leanpage import JavaScriptError
 
-from .locators import lookup
+from .locators import Private, lookup
+
+# The server's own JavaScript world in a document: it sees the DOM, the page's scripts do not
+# see it. browser_outline keeps its refs there, and pages are read for a model from there.
+WORLD = "browser-mcp"
 
 
 def result(reply):
@@ -25,6 +29,7 @@ def value(reply):
 class World:
     session: str
     context: str | None = None
+    frame: str | None = None  # The frame's id; None for the tab's own document.
 
 
 class Frames:
@@ -79,23 +84,48 @@ class Frames:
             self.forget(session)
             raise
 
-    async def _eval(self, world, expression, by_value=True):
+    async def _private(self, world):
+        """The id of the server's own world in this document. Chromium answers with the same
+        world for the same name until the document is replaced; what was kept there (the
+        refs of an outline) goes with the document."""
+        frame = world.frame
+        if frame is None:
+            tree = await self.cdp.send("Page.getFrameTree", session=world.session)
+            frame = tree["frameTree"]["frame"]["id"]
+        made = await self.cdp.send(
+            "Page.createIsolatedWorld", {"frameId": frame, "worldName": WORLD}, world.session
+        )
+        return made["executionContextId"]
+
+    async def _eval(self, world, expression, by_value=True, private=False):
         params = {
             "expression": expression,
             "returnByValue": by_value,
             "awaitPromise": True,
             "userGesture": True,
         }
-        if world.context is not None:
+        if private:
+            params["contextId"] = await self._private(world)
+        elif world.context is not None:
             params["uniqueContextId"] = world.context
         return await self.cdp.send("Runtime.evaluate", params, world.session)
 
     @asynccontextmanager
     async def _node(self, world, selector, timeout, frame=False):
         expression = lookup(selector, frame)
+        private = isinstance(expression, Private)
         deadline = asyncio.get_running_loop().time() + timeout
         while True:
-            obj = result(await self._eval(world, expression, by_value=False))
+            try:
+                obj = result(await self._eval(world, expression, False, private))
+            except JavaScriptError:
+                if not private:
+                    raise
+                # No outline was taken of this document, or it listed fewer elements.
+                raise LookupError(
+                    f"No element {selector} here: refs come from the latest browser_outline "
+                    "of this page, and a new page needs a new outline"
+                ) from None
             if obj.get("subtype") == "node":
                 break
             if asyncio.get_running_loop().time() >= deadline:
@@ -129,7 +159,7 @@ class Frames:
         await self.enable_runtime(parent.session)
         context = self.contexts[parent.session].get(frame_id)
         if context:
-            return World(parent.session, context), offset
+            return World(parent.session, context, frame_id), offset
         # A site-isolated iframe has its own target and main world.
         if frame_id not in self.children:
             attached = await self.cdp.send(
@@ -147,7 +177,7 @@ class Frames:
                 self.cdp.on("Target.detachedFromTarget", detached)
             )
             self.removers[sid].append(await self.watch_session(sid))
-        return World(self.children[frame_id]), offset
+        return World(self.children[frame_id], None, frame_id), offset
 
     async def resolve(self, path=None, measure=False):
         world = self.root
@@ -166,11 +196,13 @@ class Frames:
             })""")
         return world, (x, y)
 
-    async def evaluate(self, expression):
-        if not self.path:
+    async def evaluate(self, expression, private=False):
+        """The value of an expression in the selected document; with `private`, in the
+        server's own world there, out of the page's scripts' reach."""
+        if not self.path and not private:
             return await self.page.evaluate(expression, user_gesture=True)
         world, _ = await self.resolve()
-        return value(await self._eval(world, expression))
+        return value(await self._eval(world, expression, private=private))
 
     @asynccontextmanager
     async def node(self, selector, timeout=5):

@@ -176,7 +176,7 @@ class Traffic:
             if binary_size is not None or len(body) <= _CACHE_CHARS:
                 item["cached"] = body, binary_size
         except Exception:
-            pass  # The caller can retry or see the CDP error via browser_network_get.
+            pass  # The caller can retry or see the CDP error via browser_network.
 
     async def wait_quiet(self, timeout):
         start = time.monotonic()
@@ -215,13 +215,13 @@ class Traffic:
             include_css=self.include_css,
             ignore_extensions=sorted(self.ignore_extensions),
             requests=rows,
-            hint="Pick an id and call browser_network_get(request_id=...) to read the response body.",
+            hint='Pick an id and call browser_network(action="get", request_id=...) for the response body.',
         )
 
     async def get(self, request_id, include_headers, max_chars):
         item = self._entries.get(request_id.strip())
         if not item:
-            raise ValueError(f"Unknown request_id: {request_id}. Call browser_network_list first.")
+            raise ValueError(f"Unknown request_id: {request_id}. Call browser_network first.")
         if max_chars < 0:
             raise ValueError("max_chars must be nonnegative")
         result = dict(item["summary"])
@@ -279,7 +279,11 @@ class Traffic:
 
 def register(tool, s):
     @tool
-    async def browser_network_list(
+    async def browser_network(
+        action: str = "list",
+        request_id: str = "",
+        include_headers: bool = False,
+        max_chars: int = 20000,
         single_domain: bool | None = None,
         include_js: bool | None = None,
         include_css: bool | None = None,
@@ -287,7 +291,20 @@ def register(tool, s):
         wait: float = 0.8,
         limit: int = 80,
     ) -> dict:
-        """List captured requests with stable IDs. Start capture before the action of interest."""
+        """The tab's request log. list: captured requests with IDs; it starts the capture,
+        so call it before the action of interest (single_domain, include_js, include_css and
+        ignore_extensions filter; wait lets requests finish). get: the response of
+        request_id (include_headers, max_chars). clear: empty the log."""
+        if action == "get":
+            if not request_id:
+                return {"error": "request_id is required"}
+            result = await s.traffic.get(request_id, include_headers, max_chars)
+            return result | {"http_status": result["status"], "status": "success"}
+        if action == "clear":
+            s.traffic.clear()
+            return {"status": "success", "message": "Network log cleared."}
+        if action != "list":
+            raise ValueError("action must be list, get or clear")
         session_id = await s.frame_session()
         if s.traffic.session_id != session_id and session_id != s.page.session_id:
             await s.page._cdp.send("Network.enable", session=session_id)
@@ -309,17 +326,42 @@ def register(tool, s):
         }
 
     @tool
-    async def browser_network_get(
-        request_id: str, include_headers: bool = False, max_chars: int = 20000
+    async def browser_route_requests(
+        pattern: str = "",
+        action: str = "block",
+        status: int = 200,
+        body: str = "",
+        content_type: str = "application/json",
     ) -> dict:
-        """Read the captured response and optional headers by request ID."""
-        if not request_id:
-            return {"error": "request_id is required"}
-        result = await s.traffic.get(request_id, include_headers, max_chars)
-        return result | {"http_status": result["status"], "status": "success"}
+        """Decide what happens to the active tab's requests whose address fits a pattern
+        (* and ?): block refuses them, mock answers them here with status, body and
+        content_type, remove lets them through again (empty pattern: all). For testing a
+        page against answers its server does not give."""
+        if action not in ("block", "mock", "remove"):
+            raise ValueError("action must be block, mock or remove")
+        tab, page = s.tab, s.page
+        pattern = pattern.strip()
+        if action == "remove":
+            for old in [pattern] if pattern else list(tab.routes):
+                if tab.routes.pop(old, None):
+                    await page.unroute(old)
+        elif not pattern:
+            raise ValueError("pattern is required, such as */api/items*")
+        else:
+            if pattern in tab.routes:
+                await page.unroute(pattern)
+            if action == "block":
+                def decide(route):
+                    return route.abort("blockedbyclient")
+            else:
+                # A page reads an answer from another site only with this header.
+                headers = {"Access-Control-Allow-Origin": "*"}
 
-    @tool
-    async def browser_network_clear() -> dict:
-        """Clear stored requests while keeping the active network listener."""
-        s.traffic.clear()
-        return {"status": "success", "message": "Network log cleared."}
+                def decide(route):
+                    return route.fulfill(
+                        status=status, body=body, content_type=content_type, headers=headers
+                    )
+            await page.route(pattern, decide)
+            tab.routes[pattern] = action
+        rules = [{"pattern": key, "action": value} for key, value in tab.routes.items()]
+        return {"status": "success", "tab_id": s.active, "rules": rules}

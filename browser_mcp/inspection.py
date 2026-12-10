@@ -1,4 +1,4 @@
-"""Page inspection, Markdown extraction, screenshots and origin-scoped storage."""
+"""Page inspection, Markdown and data of pages, screenshots and origin-scoped storage."""
 
 import asyncio
 import base64
@@ -7,11 +7,12 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-from html2text import HTML2Text
+from . import reading
 
 
 _INSPECT = Path(__file__).with_name("inspect_dom.js").read_text(encoding="utf-8")
 _FILTER_FIELDS = {
+    "interactive": ("label", "text", "placeholder"),
     "inputs": ("label_text", "placeholder"),
     "buttons": ("text",),
     "links": ("text",),
@@ -19,44 +20,8 @@ _FILTER_FIELDS = {
 }
 _STORES = {"local": "localStorage", "session": "sessionStorage"}
 _INVALID_STORE = "Invalid storage_type. Use 'local', 'session', or 'cookies'."
-
-# Work on an inert copy so extraction cannot change the user's live DOM.
-_CLEAN_CONTENT = """(() => {
-    const doc = document.implementation.createHTMLDocument('');
-    const body = doc.importNode(document.body || document.documentElement, true);
-    for (const el of body.querySelectorAll('script,style,nav,footer,iframe,noscript,svg,canvas,dialog,input[type="hidden"]')) el.remove();
-    for (const img of body.querySelectorAll('img')) {
-        const src = img.getAttribute('src') || '';
-        const lazy = img.getAttribute('data-src') || '';
-        if ((!src && !lazy) || src.startsWith('data:image') || lazy.startsWith('data:image')) img.remove();
-        else if (!src) img.setAttribute('src', lazy);
-    }
-    for (const a of body.querySelectorAll('a[href^="javascript:" i]')) a.replaceWith(...a.childNodes);
-    const pre = [];
-    for (const el of Array.from(body.querySelectorAll('pre')).slice(0, 15)) {
-        const code = el.textContent.replace(/^\\n+|\\n+$/g, '');
-        if (code) pre.push(code.length > 3000 ? code.slice(0, 3000) + '\\n... [truncated]' : code);
-        el.remove();
-    }
-    return {html: body.outerHTML, pre, url: location.href, base: document.baseURI};
-})()"""
-
-
-def _markdown(content: dict) -> str:
-    converter = HTML2Text()
-    converter.ignore_links = False
-    converter.ignore_images = False
-    converter.ignore_tables = False
-    converter.body_width = 0
-    converter.baseurl = content["base"]
-    text = re.sub(r"\n{3,}", "\n\n", converter.handle(content["html"])).strip()
-    if content["pre"]:
-        blocks = (f"### PRE block\n```text\n{code}\n```" for code in content["pre"])
-        text += "\n\n## Extracted PRE blocks\n\n" + "\n\n".join(blocks)
-    if len(text) > 20_000:
-        text = text[:20_000] + "\n\n[... truncated ...]"
-    return f"URL: {content['url']}\n\n{text.strip()}"
-
+# What browser_storage(action="clear", storage_type="all") clears besides cookies and the stores.
+_SITE_DATA = "indexeddb,cache_storage,service_workers,websql,file_systems,shared_storage"
 
 def register(tool, s):
     async def visit(url):
@@ -72,54 +37,163 @@ def register(tool, s):
         url = await s.evaluate("location.protocol === 'about:' ? document.baseURI : location.href")
         return (await s.page.send("Network.getCookies", {"urls": [url]}))["cookies"]
 
-    @tool
-    async def browser_get_interactive_elements(url: str | None = None) -> dict:
-        """List up to 100 visible controls in the selected frame, with XPath selectors."""
-        await visit(url)
-        elements = await s.evaluate(f"({_INSPECT})('interactive', 100)")
+    async def read_store(storage_type, key):
+        if storage_type == "cookies":
+            data = {item["name"]: item["value"] for item in await cookies()}
+            if key:
+                data = data.get(key)
+        elif storage_type in _STORES:
+            store = _STORES[storage_type]
+            if key:
+                data = await s.evaluate(f"{store}.getItem({json.dumps(key)})")
+            else:
+                data = await s.evaluate(f"Object.fromEntries(Object.entries({store}))")
+        else:
+            return {"error": _INVALID_STORE}
+        return {"status": "success", "type": storage_type, "data": data}
+
+    async def write_store(storage_type, key, value, domain):
+        if storage_type == "cookies":
+            cookie = {"name": key, "value": value, "path": "/"}
+            if domain:
+                cookie["domain"] = domain
+            else:
+                cookie["url"] = await s.evaluate(
+                    "location.protocol === 'about:' ? document.baseURI : location.href"
+                )
+            result = await s.page.send("Network.setCookie", cookie)
+            if not result.get("success", False):
+                return {"error": "Chromium rejected the cookie."}
+        elif storage_type in _STORES:
+            await s.evaluate(
+                f"{_STORES[storage_type]}.setItem({json.dumps(key)}, {json.dumps(value)})"
+            )
+        else:
+            return {"error": _INVALID_STORE}
         return {
             "status": "success",
-            **await s.info(),
-            "count": len(elements),
-            "interactive_elements": elements,
-            "context": await s.describe(),
-            "hint": "Use browser_list_frames for nested documents; scans cover the selected frame.",
+            "message": f"Successfully set {storage_type} item",
+            "key": key,
+            "value": value,
         }
 
+    async def clear_store(storage_type):
+        if storage_type not in (*_STORES, "cookies", "all"):
+            return {"error": "Invalid storage_type. Use 'local', 'session', 'cookies', or 'all'."}
+        cleared, removed = [], 0
+        if storage_type in ("cookies", "all"):
+            for cookie in await cookies():
+                await s.page.send(
+                    "Network.deleteCookies",
+                    {name: cookie[name] for name in ("name", "domain", "path")},
+                )
+                removed += 1
+            cleared.append("cookies")
+        for kind, store in _STORES.items():
+            if storage_type in (kind, "all"):
+                await s.evaluate(f"{store}.clear()")
+                cleared.append(kind)
+        if storage_type == "all":
+            origin = await s.evaluate("location.origin")
+            if origin and origin != "null":
+                await s.send(
+                    "Storage.clearDataForOrigin", {"origin": origin, "storageTypes": _SITE_DATA}
+                )
+                cleared.append("site data")
+        return {"status": "success", "cleared": cleared, "cookies_removed": removed}
+
     @tool
-    async def extract_specific_elements(
-        element_type: str,
-        limit: int = 40,
-        label_regex: str | None = None,
-        url: str | None = None,
+    async def browser_outline(viewport: bool = False, limit: int = 200) -> str:
+        """List what can be clicked or filled in the selected frame, a line each under the
+        page's headings: `@e4 button "Sign in"`. A ref such as @e4 works as the selector in
+        every tool until the next outline or page. Shorter than browser_find_elements.
+        viewport: only what is on screen."""
+        return await reading.outline(s, viewport=viewport, limit=limit)
+
+    @tool
+    async def browser_find_elements(
+        element_type: str = "interactive",
+        limit: int | None = None,
+        label_regex: str = "",
+        url: str = "",
     ) -> dict:
-        """Extract inputs, buttons, links or images. Filter labels with a Python regex."""
+        """List elements of the selected frame with XPath selectors. element_type:
+        interactive (visible controls, 100 at most), or inputs, buttons, links or images (40
+        at most); limit changes the count. label_regex keeps those whose label or text
+        matches a Python regex. url navigates there first."""
         if element_type not in _FILTER_FIELDS:
-            return {"error": "Invalid element_type. Use 'inputs', 'buttons', 'links', or 'images'."}
+            return {
+                "error": "Invalid element_type. Use 'interactive', 'inputs', 'buttons', "
+                         "'links', or 'images'."
+            }
         try:
             pattern = re.compile(label_regex, re.IGNORECASE) if label_regex else None
         except re.error as exc:
             return {"error": f"Invalid regex pattern: {exc}"}
+        if limit is None:
+            limit = 100 if element_type == "interactive" else 40
         await visit(url)
         scan_limit = "Infinity" if pattern or limit < 0 else str(limit)
         elements = await s.evaluate(f"({_INSPECT})({json.dumps(element_type)}, {scan_limit})")
         if pattern:
             keys = _FILTER_FIELDS[element_type]
             elements = [el for el in elements if pattern.search(" ".join(el[key] for key in keys))]
-        selected = elements[:limit]
-        for el in selected:
-            el["uuid"] = str(uuid4())
+        selected = elements[:limit] if limit >= 0 else elements
+        if element_type != "interactive":
+            for el in selected:
+                el["uuid"] = str(uuid4())
         return {
-            "url": (await s.info())["url"],
+            "status": "success",
+            **await s.info(),
             "element_type": element_type,
             "count": len(selected),
             "elements": selected,
+            "context": await s.describe(),
+            "hint": "Use browser_frames for nested documents; scans cover the selected frame.",
         }
 
     @tool
-    async def browser_get_page_content() -> str:
-        """Read Markdown from the selected frame, including links, tables and PRE blocks."""
-        return await asyncio.to_thread(_markdown, await s.evaluate(_CLEAN_CONTENT))
+    async def browser_get_page_content(
+        max_chars: int = reading.DEFAULT_CHARS, query: str = "", main: bool = True
+    ) -> str:
+        """Read the selected frame as Markdown: headings, links, tables, code. Only what a
+        visitor sees; main=False keeps navigation, header and footer too. Longer content is
+        cut at max_chars between blocks; query keeps only the parts about it."""
+        return await reading.read_live(s, max_chars=max_chars, query=query, main=main)
+
+    @tool
+    async def browser_fetch_page(
+        url: str,
+        max_chars: int = reading.DEFAULT_CHARS,
+        query: str = "",
+        main: bool = True,
+        wait_for: str = "",
+    ) -> str:
+        """Read an http(s) page as Markdown in one call, without the browser's tabs: a hidden
+        Chrome loads it with its own cookies, so pages behind the browser's sign-ins are not
+        seen. Says the status, redirects and a page cut short. Only what a visitor sees;
+        query keeps only the parts about it; wait_for names a CSS selector to wait for. To
+        click, fill or sign in, use browser_navigate."""
+        return await reading.fetch(
+            s, url, max_chars=max_chars, query=query, main=main, wait_for=wait_for
+        )
+
+    @tool
+    async def browser_extract_data(spec: dict, url: str = "") -> dict:
+        """Pick data from the page as JSON by a spec of field -> rule: "css" is the first
+        match's text, "css@attr" an attribute, ["css"] every match, [{"_": "css", "field":
+        rule}] an object per match, e.g. {"rows": [{"_": "tr", "name": "td.name", "link":
+        "a@href"}]}. Reads the selected frame; with url, that http(s) page without the tabs."""
+        return await reading.extract(s, spec, url)
+
+    @tool
+    async def browser_get_page_data(
+        what: str = "meta", max_chars: int = reading.DEFAULT_CHARS
+    ) -> dict:
+        """Read the data the page carries for programs: meta (description, canonical, Open
+        Graph), json_ld (schema.org products, articles, events), tables (rows of cells),
+        app_data (the JSON its scripts start from, e.g. Next.js)."""
+        return await reading.page_data_of(s, what, max_chars)
 
     @tool
     async def get_page_screenshot(url: str | None = None, full_page: bool = False) -> dict:
@@ -159,53 +233,33 @@ def register(tool, s):
 
     @tool
     async def browser_get_page_info() -> dict:
-        """Return the current URL, title and count of applicable cookies."""
+        """Return where the browser is: the tab ID, the selected frame's path, URL and title,
+        the top URL, and the count of cookies that apply."""
         return {
             "status": "success",
+            **await s.describe(),
             **await s.info(),
             "cookies_count": len(await cookies()),
         }
 
     @tool
-    async def browser_get_storage(storage_type: str = "local", item_key: str | None = None) -> dict:
-        """Read local storage, session storage or cookies in the selected frame."""
-        if storage_type == "cookies":
-            data = {item["name"]: item["value"] for item in await cookies()}
-        elif storage_type in _STORES:
-            store = _STORES[storage_type]
-            if item_key is None:
-                data = await s.evaluate(f"Object.fromEntries(Object.entries({store}))")
-            else:
-                data = await s.evaluate(f"{store}.getItem({json.dumps(item_key)})")
-        else:
-            return {"error": _INVALID_STORE}
-        return {"status": "success", "type": storage_type, "data": data}
-
-    @tool
-    async def browser_set_storage(
-        storage_type: str, key: str, value: str, domain: str = ""
+    async def browser_storage(
+        action: str = "get",
+        storage_type: str = "local",
+        key: str = "",
+        value: str = "",
+        domain: str = "",
     ) -> dict:
-        """Write a local/session storage item or a cookie, optionally scoping the cookie to a domain."""
-        if storage_type == "cookies":
-            cookie = {"name": key, "value": value, "path": "/"}
-            if domain:
-                cookie["domain"] = domain
-            else:
-                cookie["url"] = await s.evaluate(
-                    "location.protocol === 'about:' ? document.baseURI : location.href"
-                )
-            result = await s.page.send("Network.setCookie", cookie)
-            if not result.get("success", False):
-                return {"error": "Chromium rejected the cookie."}
-        elif storage_type in _STORES:
-            await s.evaluate(
-                f"{_STORES[storage_type]}.setItem({json.dumps(key)}, {json.dumps(value)})"
-            )
-        else:
-            return {"error": _INVALID_STORE}
-        return {
-            "status": "success",
-            "message": f"Successfully set {storage_type} item",
-            "key": key,
-            "value": value,
-        }
+        """What the selected frame's site keeps: storage_type local, session or cookies.
+        get: every item, or the one named key. set: key and value (domain scopes a cookie).
+        clear: that store, or storage_type all for all three with the site's databases and
+        caches, which signs the site out."""
+        if action == "get":
+            return await read_store(storage_type, key)
+        if action == "set":
+            if not key:
+                raise ValueError("action=set needs key")
+            return await write_store(storage_type, key, value, domain)
+        if action == "clear":
+            return await clear_store(storage_type)
+        raise ValueError("action must be get, set or clear")
