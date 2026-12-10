@@ -1,12 +1,12 @@
 [project]
 name = "browser-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "MCP server that drives an installed Chrome, Chromium or Edge over CDP: pages, elements, forms, frames, screenshots, network log, downloads."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "leanpage[full,pdf]>=0.8.0,<0.9",
+  "leanpage[full,pdf]>=0.10.0,<0.11",
   "mcp>=1.26,<2",
 ]
 

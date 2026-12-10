@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1
+
+- **leanpage 0.10.** The server needs `leanpage[full,pdf]` 0.10.0 or later (below 0.11).
+- **What a visitor sees is read by leanpage itself.** The reading tools (`browser_fetch_page`,
+  `browser_get_page_content`, `browser_crawl_site`, `browser_check_changes`,
+  `browser_extract_data`) take it from leanpage's `visible=True` and `page.visible_html()`; the
+  copy of leanpage's script this server kept is gone. A fetched page is now judged in a
+  JavaScript world of leanpage's own as well, where the page's scripts cannot change what is
+  asked: before, only pages of the browser's tabs were.
+- `browser_storage_state(action="load")` loads with leanpage's `missing="skip"` instead of a
+  temporary file; what it answers is the same.
+
 ## 0.3.0
 
 - **leanpage 0.8.** The server needs `leanpage[full,pdf]` 0.8.0 or later (below 0.9); html2text is
