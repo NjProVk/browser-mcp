@@ -6,39 +6,12 @@ picked by a spec, and the data a page carries for programs."""
 import asyncio
 import json
 import re
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from leanpage import TRACKERS, AsyncSession
 from leanpage.extract import extract_html, json_ld, markdown, meta, page_data, tables
 from leanpage.locators import OUTLINE
 from leanpage.response import is_html, is_pdf
-
-# The page's HTML without what a visitor does not see (hidden, display: none, transparent,
-# aria-hidden, off the page, clipped to a pixel), judged from the styles the page really has,
-# shadow roots included: text a page hides from people cannot give a model orders. A copy of
-# the script leanpage's own MCP server reads pages with (leanpage offers it for its own pages
-# only); a test says when the two differ.
-VISIBLE_HTML = Path(__file__).with_name("visible_html.js").read_text(encoding="utf-8").strip()
-# The same, once the page's stylesheets are in. A page read before `load` (load_mode="eager"
-# reads at DOMContentLoaded) may still be waiting for one, and what that one hides would count
-# as seen. It waits for them, until `load` or three seconds at most; a loaded page waits for
-# nothing.
-SEEN_HTML = """(async () => {
-  if (document.readyState !== 'complete') {
-    const waiting = [...document.querySelectorAll('link[rel~="stylesheet" i][href]')]
-      .filter(link => !link.sheet && !link.disabled);
-    if (waiting.length) await Promise.race([
-      Promise.all(waiting.map(link => new Promise(done => {
-        link.addEventListener('load', done, {once: true});
-        link.addEventListener('error', done, {once: true});
-      }))),
-      new Promise(done => addEventListener('load', done, {once: true})),
-      new Promise(done => setTimeout(done, 3000)),
-    ]);
-  }
-  return SCRIPT;
-})()""".replace("SCRIPT", VISIBLE_HTML)
 
 DEFAULT_CHARS = 20_000
 MOST_CHARS = 200_000
@@ -74,12 +47,14 @@ def render(html, url, title, notes=(), *, max_chars=DEFAULT_CHARS, query="", mai
     blocks and sentences, not mid-word; query keeps only the parts about it (BM25)."""
     limit = _limit(max_chars)
     if query:
-        body = markdown(html, url, main, max_chars=limit, query=query)
+        body = markdown(html, url, main, visible=True, max_chars=limit, query=query)
         body = body or "Nothing on the page matches the query."
     else:
-        body = markdown(html, url, main)
+        body = markdown(html, url, main, visible=True)
         if len(body) > limit:
-            body = markdown(html, url, main, max_chars=limit) + _cut_note(limit, len(body))
+            total = len(body)
+            body = markdown(html, url, main, visible=True, max_chars=limit)
+            body += _cut_note(limit, total)
     heading = "\n".join((f"URL: {url}", f"Title: {title or ''}", *notes))
     return f"{heading}\n\n{body.strip()}"
 
@@ -109,14 +84,22 @@ def pdf_text(response, notes=(), *, max_chars=DEFAULT_CHARS, query=""):
 
 
 async def visible(s):
-    """What a visitor sees of the selected frame, as HTML, with its address and title. Read
-    in the server's own JavaScript world: the page's scripts cannot change the functions
-    that judge what is hidden."""
-    return await s.evaluate(
-        f"(async () => ({{html: await {SEEN_HTML}, url: location.href, "
-        "title: document.title}))()",
-        private=True,
-    )
+    """What a visitor sees of the selected frame, as HTML, with its address and title:
+    without what the page's styles hide (display, visibility, opacity, off the page, clipped
+    to a pixel), `hidden` and `aria-hidden`, shadow roots included, so that text a page hides
+    from people cannot give a model orders. leanpage reads it in a JavaScript world of its
+    own, where the page's scripts cannot change what it asks, once the page's stylesheets
+    are in (three seconds at most)."""
+    if s.frame_path:
+        # A frame this server selected: leanpage's script, in the server's own world of that
+        # frame's document. Its text is not among the names leanpage promises to keep, which
+        # is one reason for the ceiling on leanpage's version in pyproject.toml.
+        from leanpage.visible import SCRIPT
+
+        html = await s.evaluate(SCRIPT, private=True)
+    else:
+        html = await s.page.visible_html()
+    return {"html": html or "", **await s.info()}
 
 
 async def read_live(s, *, max_chars=DEFAULT_CHARS, query="", main=True):
@@ -143,14 +126,18 @@ def session_for(*, proxy, timeout, wait_until, filters, privacy, humanize=False)
         block_urls=[*TRACKERS, *filters],
         # One more attempt after a timeout, a dropped connection, a 429 or a 5xx.
         retry=1,
+        # Every page comes with response.visible_html: what a visitor sees of it, read in
+        # leanpage's own JavaScript world once the page's stylesheets are in.
+        visible=True,
         # browser_init(humanize=true): a page is looked around with the mouse before it is read.
         humanize=humanize,
     )
 
 
 def seen(response):
-    """The HTML of what a visitor saw of a loaded page: the value of SEEN_HTML there."""
-    return response.result if isinstance(response.result, str) else response.text
+    """The HTML of what a visitor saw of a loaded page; the whole document where nothing was
+    rendered (a file that is not HTML)."""
+    return response.text if response.visible_html is None else response.visible_html
 
 
 def notes_of(response, wait_for=""):
@@ -172,10 +159,7 @@ async def fetch(s, url, *, max_chars=DEFAULT_CHARS, query="", main=True, wait_fo
     """An http(s) address read with leanpage's get, in one call, without the live tab."""
     web_address(url, "browser_fetch_page")
     session = s.fetcher()
-    options = {"evaluate": SEEN_HTML}
-    if wait_for:
-        options["wait_for"] = wait_for
-    response = await session.get(url, **options)
+    response = await session.get(url, **({"wait_for": wait_for} if wait_for else {}))
     notes = notes_of(response, wait_for)
     if is_pdf(response.content_type, response.content[:5]):
         # The browser shows a PDF in its viewer; its text is in its bytes, which only a
@@ -222,7 +206,7 @@ async def extract(s, spec, url=""):
         raise ValueError('spec is an object of field name -> rule, such as {"title": "h1"}')
     if url:
         web_address(url, "browser_extract_data with url")
-        response = await s.fetcher().get(url, evaluate=SEEN_HTML)
+        response = await s.fetcher().get(url)
         html, address, notes = seen(response), response.url, notes_of(response)
     else:
         page = await visible(s)

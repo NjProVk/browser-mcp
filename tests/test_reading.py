@@ -241,7 +241,8 @@ async def test_the_reader_takes_the_live_browser_settings(monkeypatch, tmp_path)
     assert s.fetcher() is first  # one session, kept: its cookies last between calls
     assert first.options == {
         "proxy": None, "timeout": 15, "privacy": "extended", "mode": "full",
-        "wait_until": "load", "block_urls": list(TRACKERS), "retry": 1, "humanize": False,
+        "wait_until": "load", "block_urls": list(TRACKERS), "retry": 1, "visible": True,
+        "humanize": False,
     }
     await s.close()
     assert first.closed and s.reader is None

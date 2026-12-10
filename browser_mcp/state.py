@@ -3,9 +3,6 @@ device and place its pages are told they run on."""
 
 import asyncio
 import json
-import os
-import tempfile
-from pathlib import Path
 
 from leanpage.mobile import PHONE_SCALE, PHONE_SIZE, as_phone, geolocation_of
 
@@ -27,17 +24,6 @@ _IDENTITY = """(async () => {
 })()"""
 
 
-async def _origins(s):
-    """The sites whose pages are open in the tabs this server drives."""
-    found = set()
-    for tab in s.tabs.values():
-        tree = await tab.page.send("Page.getFrameTree")
-        origin = tree["frameTree"]["frame"].get("securityOrigin", "")
-        if origin.startswith(("http://", "https://")):
-            found.add(origin)
-    return found
-
-
 async def save(s, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -57,27 +43,22 @@ async def load(s, path):
     if not path.is_file():
         raise ValueError(f"No saved state named {path.stem}: action=list names them")
     saved = json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
-    # leanpage puts storage back only into pages that are open; cookies need none.
-    open_now = await _origins(s)
-    kept = [item for item in saved.get("origins", ()) if item.get("origin") in open_now]
+    # Cookies need no page; storage goes back only into the pages that are open.
+    counts = await s.browser.load_storage_state(path, missing="skip")
+    skipped = set(counts["skipped_origins"])
+    origins = saved.get("origins", ())
     waiting = [
         item["origin"]
-        for item in saved.get("origins", ())
-        if item.get("origin") not in open_now
-        and (item.get("localStorage") or item.get("sessionStorage"))
+        for item in origins
+        if item["origin"] in skipped and (item.get("localStorage") or item.get("sessionStorage"))
     ]
-    handle, name = tempfile.mkstemp(dir=path.parent, suffix=".part")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as part:
-            json.dump(saved | {"origins": kept}, part)
-        counts = await s.browser.load_storage_state(name)
-    finally:
-        Path(name).unlink(missing_ok=True)
     reply = {
         "status": "success",
         "loaded": path.stem,
         "cookies": counts["cookies"],
-        "storage_restored_for": [item["origin"] for item in kept],
+        "storage_restored_for": [
+            item["origin"] for item in origins if item["origin"] not in skipped
+        ],
         "hint": "Reload the page to use the restored sign-in.",
     }
     if waiting:

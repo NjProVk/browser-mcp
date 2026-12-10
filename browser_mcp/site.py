@@ -6,7 +6,6 @@ import asyncio
 from contextlib import aclosing
 
 from leanpage import ChangeWatch
-from leanpage.extract import markdown
 from leanpage.response import is_html
 
 from . import reading
@@ -41,16 +40,16 @@ def _page(number, address, response, room, query):
     head = [f"[{number}] URL: {response.url}"]
     if is_html(response.content_type):
         head.append(f"Title: {response.title or ''}")
-        html = reading.seen(response)
+        # The session reads with visible=True: Markdown of what a visitor sees.
         if query:
-            body = markdown(html, response.url, True, max_chars=room, query=query)
+            body = response.markdown(max_chars=room, query=query)
             if not body:
                 return None
         else:
-            body = markdown(html, response.url, True)
+            body = response.markdown()
             if len(body) > room:
                 total = len(body)
-                body = markdown(html, response.url, True, max_chars=room)
+                body = response.markdown(max_chars=room)
                 body += (f"\n\n[Cut at {room} characters of {total}: browser_fetch_page "
                          "reads the whole page.]")
     else:
@@ -97,7 +96,6 @@ async def crawl(s, url, *, query="", max_pages=10, max_chars=reading.DEFAULT_CHA
         # Tracking parameters (utm_*, gclid, ...) do not make another page.
         ignore_params=True,
         allow=_pattern(match),
-        evaluate=reading.SEEN_HTML,
     )
     try:
         async with asyncio.timeout(CRAWL_SECONDS):
@@ -111,16 +109,11 @@ async def crawl(s, url, *, query="", max_pages=10, max_chars=reading.DEFAULT_CHA
     )
 
 
-def _compared(response):
-    """What is remembered of a page and compared: what a visitor sees of it, as Markdown."""
-    if is_html(response.content_type):
-        return markdown(reading.seen(response), response.url, True)
-    return response.text
-
-
 async def check_changes(s, url="", forget=False):
     async with _WATCH:
-        watch = await asyncio.to_thread(ChangeWatch, s.watch_file, content=_compared)
+        # What is remembered and compared is the page's main content as Markdown, of what a
+        # visitor sees: the session reads with visible=True.
+        watch = await asyncio.to_thread(ChangeWatch, s.watch_file)
         if not url:
             watched = [
                 {"url": address, "checked": kept.get("checked"), "changed": kept.get("changed")}
@@ -133,9 +126,7 @@ async def check_changes(s, url="", forget=False):
             return {"status": "success", "url": url, "forgotten": known}
         reading.web_address(url, "browser_check_changes")
         # Rendered, as a visitor gets it: a page a script builds is compared as built.
-        change = await watch.acheck(
-            s.fetcher(), url, mode="full", evaluate=reading.SEEN_HTML
-        )
+        change = await watch.acheck(s.fetcher(), url, mode="full")
         await asyncio.to_thread(watch.save)
     reply = {
         "status": "success",
